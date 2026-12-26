@@ -174,12 +174,7 @@ DEF_INST( vector_load_logical_element_and_zero )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-#if defined(_M_X64) || defined( __SSE2__ )
-    regs->VR_Q( v1 ).v = _mm_setzero_si128();
-#else
-    regs->VR_D(v1, 0) = 0x00;
-    regs->VR_D(v1, 1) = 0x00;
-#endif
+    memset(&regs->VR_Q( v1 ), 0x00, sizeof(U128));
 
     switch (m3)
     {
@@ -1047,8 +1042,9 @@ DEF_INST( vector_generate_byte_mask )
 
     ZVECTOR_CHECK( regs );
 
-    for (i=0; i < 16; i++)
-        regs->VR_B(v1, i) = (i2 & (0x1 << (15 - i))) ? 0xff : 0x00;
+    U16 mask = 0x8000;
+    for (i = 0; i < 16; i++, mask >>= 1)
+        regs->VR_B(v1, i) = -(!!(i2 & mask));
 
     ZVECTOR_END( regs );
 }
