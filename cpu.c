@@ -723,6 +723,28 @@ bool    intercept;                      /* False for virtual pgmint  */
     }
 #endif
 
+#if defined( FEATURE_073_TRANSACT_EXEC_FACILITY )
+
+    /* If the active transaction has already failed due to a conflict,
+       then this exception is only a consequence of its inconsistent
+       data: abort (and retry) the transaction instead. */
+    if (realregs->txf_tnd)
+    {
+        int txf_tac;
+
+        OBTAIN_INTLOCK( realregs );
+
+        if ((txf_tac = txf_check_conflict( realregs )) != 0)
+        {
+            PTT_TXF( "*TXF cnf!pgm", txf_tac, pcode, realregs->txf_tnd );
+            ABORT_TRANS( realregs, ABORT_RETRY_CC, txf_tac );
+            UNREACHABLE_CODE( return );
+        }
+
+        RELEASE_INTLOCK( realregs );
+    }
+#endif /* defined( FEATURE_073_TRANSACT_EXEC_FACILITY ) */
+
     /* Trace the program interrupt right away */
     ARCH_DEP( trace_program_interrupt )( regs, pcode, ilc );
 

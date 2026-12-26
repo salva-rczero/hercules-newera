@@ -664,6 +664,7 @@ EXTRA_DIST =                    \
      trace.txt                  \
      trap-01-basic.tst          \
      trte.txt                   \
+     txf-conflict.tst           \
      wild.assemble              \
      wild.listing               \
      wild.tst                   \

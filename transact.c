@@ -1141,6 +1141,26 @@ int        retry;           /* Actual retry code                     */
         had_INTLOCK = false;
     }
 
+    /* A transaction that has already failed due to a conflict can't
+       cause a constraint exception too: simply abort and retry it. */
+    if (retry == ABORT_RETRY_PGMCHK)
+    {
+        int  conflict_tac;
+        int  orig_tac = regs->txf_tac;
+
+        if (orig_tac == txf_tac)
+            regs->txf_tac = 0;      /* (it was set by us, above) */
+
+        if ((conflict_tac = txf_check_conflict( regs )) != 0)
+        {
+            PTT_TXF( "*TXF cnf!pgm", conflict_tac, txf_tac, regs->txf_tnd );
+            regs->txf_tac = txf_tac = conflict_tac;
+            retry = ABORT_RETRY_CC;
+        }
+        else
+            regs->txf_tac = orig_tac;
+    }
+
     PERFORM_SERIALIZATION( regs );
 
     /*---------------------------------------------*/
@@ -2286,6 +2306,56 @@ DLL_EXPORT const char* txf_why_str( char* buffer, int buffsize, int why )
         , ""                                                 // 32
     );
     return buffer;
+}
+
+/*-------------------------------------------------------------------*/
+/*       Has the current transaction already failed?                 */
+/*-------------------------------------------------------------------*/
+/*                                                                   */
+/* Conflicts are otherwise only detected at TEND.  Until then, a     */
+/* transaction whose fetched data was changed by another CPU keeps   */
+/* on executing with a mix of old and new data, and any exception    */
+/* it then recognizes (e.g. from using a pointer in an element that  */
+/* was meanwhile dequeued) could never have occurred on a real       */
+/* machine, where the transaction would have been aborted at once.   */
+/* Such an exception must not be presented to the guest.             */
+/*                                                                   */
+/* Returns the transaction abort code, or 0 if there's no conflict.  */
+/* INTLOCK must be held: it prevents other CPUs from committing.     */
+/*-------------------------------------------------------------------*/
+DLL_EXPORT int txf_check_conflict( REGS* regs )
+{
+    int        i, j;
+    TPAGEMAP*  pmap = regs->txf_pagesmap;
+
+    /* Has somebody else already requested an abort? */
+    if (regs->txf_tac)
+    {
+        regs->txf_why |= TXF_WHY_DELAYED_ABORT;
+        return regs->txf_tac;
+    }
+
+    for (i=0; i < regs->txf_pgcnt; i++, pmap++)
+    {
+        for (j=0; j < ZCACHE_LINE_PAGE; j++)
+        {
+            if (pmap->cachemap[j] == CM_CLEAN)
+                continue;
+
+            if (memcmp( pmap->altpageaddr  + (j << ZCACHE_LINE_SHIFT) + ZPAGEFRAME_PAGESIZE,
+                        pmap->mainpageaddr + (j << ZCACHE_LINE_SHIFT),
+                        ZCACHE_LINE_SIZE ) == 0)
+                continue;
+
+            regs->txf_conflict = !pmap->virtpageaddr ? 0 :
+                pmap->virtpageaddr + (j << ZCACHE_LINE_SHIFT);
+            regs->txf_why |= TXF_WHY_CONFLICT;
+
+            return (pmap->cachemap[j] == CM_STORED) ? TAC_STORE_CNF
+                                                    : TAC_FETCH_CNF;
+        }
+    }
+    return 0;
 }
 
 /*-------------------------------------------------------------------*/
