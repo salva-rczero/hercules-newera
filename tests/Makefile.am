@@ -660,6 +660,7 @@ EXTRA_DIST =                    \
      text2tst.rexx              \
      thder.txt                  \
      timeout.tst                \
+     tlb-invalidate.tst         \
      tpei.tst                   \
      trace.txt                  \
      trap-01-basic.tst          \

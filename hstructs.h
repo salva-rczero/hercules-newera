@@ -417,7 +417,11 @@ struct REGS {                           /* Processor registers       */
         BYTE    inst[8];                /* Fetched instruction when
                                            instruction crosses a page
                                            boundary                  */
-        BYTE    *invalidate_main;       /* Mainstor addr to invalidat*/
+        /* Pending TLB invalidations requested by other CPUs (intlock
+           serialized). If there are too many the whole TLB is cleared */
+#define MAX_INVALIDATE_MAIN  16
+        BYTE    *invalidate_main[ MAX_INVALIDATE_MAIN ];
+        int     invalidate_count;       /* (0 = clear the whole TLB) */
 
         CACHE_ALIGN
         PSW     captured_zpsw;          /* Captured-z/Arch PSW reg   */

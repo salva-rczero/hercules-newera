@@ -2062,6 +2062,7 @@ do {                                                                  \
 /*                                                                   */
 /*-------------------------------------------------------------------*/
 
+
 #define STORKEY_INVALIDATE_LOCKED( _regs, _n )                          \
                                                                         \
  do                                                                     \
@@ -2121,11 +2122,15 @@ do {                                                                  \
            if (!cregs->invalidate)                                      \
            {                                                            \
              cregs->invalidate = 1;                                     \
-             cregs->invalidate_main = abs;                              \
+             cregs->invalidate_main[0] = abs;                           \
+             cregs->invalidate_count = 1;                               \
            }                                                            \
-           else                                                         \
+           else if (cregs->invalidate_count > 0)                        \
            {                                                            \
-             cregs->invalidate_main = NULL;                             \
+             if (cregs->invalidate_count < MAX_INVALIDATE_MAIN)         \
+               cregs->invalidate_main[ cregs->invalidate_count++ ] = abs;\
+             else                                                       \
+               cregs->invalidate_count = 0;   /* (clear whole TLB) */   \
            }                                                            \
          }                                                              \
        }                                                                \

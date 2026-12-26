@@ -1728,7 +1728,21 @@ void (ATTR_REGPARM(1) ARCH_DEP(process_interrupt))(REGS *regs)
 
     /* Perform invalidation */
     if (unlikely(regs->invalidate))
-        ARCH_DEP(invalidate_tlbe)(regs, regs->invalidate_main);
+    {
+        int i, count = regs->invalidate_count;
+
+        if (count > 0 && count <= MAX_INVALIDATE_MAIN)
+        {
+            for (i=0; i < count; i++)
+                ARCH_DEP(invalidate_tlbe)(regs, regs->invalidate_main[i]);
+        }
+        else
+            ARCH_DEP(invalidate_tlbe)(regs, NULL);
+
+        /* Done: don't do it again for each subsequent interrupt */
+        regs->invalidate_count = 0;
+        regs->invalidate = 0;
+    }
 
     /* Take interrupts if CPU is not stopped */
     if (likely(regs->cpustate == CPUSTATE_STARTED))

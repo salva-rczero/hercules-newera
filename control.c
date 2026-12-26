@@ -5489,6 +5489,7 @@ void ARCH_DEP( sske_or_pfmf_procedure )
     bool  clear_frame;          /* PFMF clear frame option           */
     bool  replace_key = false;  /* Work flag to make things simpler  */
     bool  key_updated = false;  /* Work flag to make things simpler  */
+    bool  tlbs_valid  = false;  /* true = TLBs needn't be invalidated*/
 
 #if !defined( FEATURE_010_CONDITIONAL_SSKE_FACILITY )
     UNREFERENCED( m3 );
@@ -5662,16 +5663,29 @@ void ARCH_DEP( sske_or_pfmf_procedure )
             ( sske, regs, r1, m3, oldkey, r1key ))
 #endif
         {
-            ARCH_DEP( put_4K_storage_key )( abspage, r1key );
+            BYTE prevkey = ARCH_DEP( swap_4K_storage_key )( abspage, r1key );
             key_updated = true;
+
+            /* The TLBs remain valid if the access-control and fetch
+               protection bits are the same as before, and neither the
+               REF nor the CHANGE bit has been turned off. */
+            tlbs_valid = 1
+                && !((prevkey ^ r1key) & (STORKEY_KEY | STORKEY_FETCH))
+                && !(prevkey & ~r1key & (STORKEY_REF | STORKEY_CHANGE));
         }
+#if defined( FEATURE_010_CONDITIONAL_SSKE_FACILITY )
+        else
+        {
+            tlbs_valid = true;              /* (key wasn't changed)  */
+        }
+#endif
     }
 
     /* Clear the page frame to zeros if requested */
     if (clear_frame)
         clear_page_4K( regs->mainstor + abspage );
 
-    if (set_key)
+    if (set_key && !tlbs_valid)
     {
         /* Invalidate AIA/AEA so that the REF and CHANGE bits
            will be set when referenced next */

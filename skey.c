@@ -66,6 +66,7 @@ INL_DLL_EXPORT // (function needed by dyncrypt via vstore.h)
   extern inline BYTE*  ARCH_DEP(  get_ptr_to_4K_storekey  )(              U64 abs            );
   extern inline BYTE   ARCH_DEP(  get_4K_storage_key      )(              U64 abs            );
   extern inline void   ARCH_DEP(  put_4K_storage_key      )(              U64 abs, BYTE key  );
+  extern inline BYTE   ARCH_DEP(  swap_4K_storage_key     )(              U64 abs, BYTE key  );
   extern inline void   ARCH_DEP(  and_4K_storage_key      )(              U64 abs, BYTE bits );
   extern inline void   ARCH_DEP(  or_4K_storage_key       )(              U64 abs, BYTE bits );
   INL_DLL_EXPORT // (function needed by qeth and zfcp)

@@ -26,6 +26,12 @@
   #define AND_SKEY( ptr, op )       (*(ptr) &= (op))
 #endif
 
+#if defined( _MSVC_ )
+  #define SWAP_SKEY( ptr, key )     ((BYTE) _InterlockedExchange8( (volatile char*)(ptr), (char)(key) ))
+#else
+  #define SWAP_SKEY( ptr, key )     __atomic_exchange_n( (ptr), (key), __ATOMIC_SEQ_CST )
+#endif
+
 #if defined( OPTION_SKEY_ABS_CHECK ) // (helps to catch instruction bugs)
   #define ABS_CHECK( abs )      if ((abs) >= sysblk.mainsize) CRASH()
 #else
@@ -231,6 +237,20 @@ SKEY_INL_DLL_IMPORT // (function needed by qeth and zfcp)
   inline BYTE* ARCH_DEP( get_ptr_to_4K_storekey ) (              U64 abs            ) { return           _get_storekey_ptr     (      abs, 4 );                         }
   inline BYTE  ARCH_DEP( get_4K_storage_key )     (              U64 abs            ) { return ARCH_DEP( _get_storage_key     )(      abs, 4 )  & ~STORKEY_BADFRM;      }
   inline void  ARCH_DEP( put_4K_storage_key )     (              U64 abs, BYTE key  ) {        ARCH_DEP( _put_storage_key     )(      abs, key  & ~STORKEY_BADFRM, 4 ); }
+  /* Set a new key and return the previous one, without losing any REF/CHANGE bit set meanwhile */
+  inline BYTE  ARCH_DEP( swap_4K_storage_key )    (              U64 abs, BYTE key  )
+  {
+      BYTE old;
+      key &= ~STORKEY_BADFRM;
+      if (IS_DOUBLE_KEYED_4K_BYTE_BLOCK( 4 ))
+      {
+          old  = SWAP_SKEY( _get_storekey1_ptr( abs ), key );
+          old |= SWAP_SKEY( _get_storekey2_ptr( abs ), key ) & ~(STORKEY_KEY);
+      }
+      else
+          old  = SWAP_SKEY( _get_storekey_ptr( abs, 4 ), key );
+      return old & ~STORKEY_BADFRM;
+  }
   inline void  ARCH_DEP( and_4K_storage_key )     (              U64 abs, BYTE bits ) {        ARCH_DEP( _and_storage_key     )(      abs, bits & ~STORKEY_BADFRM, 4 ); }
   inline void  ARCH_DEP( or_4K_storage_key )      (              U64 abs, BYTE bits ) {        ARCH_DEP( _or_storage_key      )(      abs, bits & ~STORKEY_BADFRM, 4 ); }
 SKEY_INL_DLL_IMPORT // (function needed by qeth and zfcp)

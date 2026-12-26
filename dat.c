@@ -2029,7 +2029,6 @@ void ARCH_DEP( do_invalidate_tlbe )( REGS* regs, BYTE* main )
 {
     int     i;                          /* index into TLB            */
     int     shift;                      /* Number of bits to shift   */
-    BYTE*   mainwid;                    /* mainstore with tlbid      */
 
     if (!main)
     {
@@ -2037,15 +2036,49 @@ void ARCH_DEP( do_invalidate_tlbe )( REGS* regs, BYTE* main )
         return;
     }
 
-    mainwid = main + regs->tlbID;
-
     INVALIDATE_AIA_MAIN( regs, main );
+
+#if defined( FEATURE_001_ZARCH_INSTALLED_FACILITY ) && defined( __AVX2__ )
+
+    if (regs->arch_mode == ARCH_900_IDX)
+    {
+        /* Each entry has main = (mainstor address ^ virtual address)
+           and vaddr = (virtual address bits above the index | tlbID).
+           The index provides the remaining bits, so an entry matches
+           if main ^ vaddr ^ index == the wanted address ^ tlbID.     */
+        const __m256i want = _mm256_set1_epi64x( (S64)((uintptr_t) main ^ regs->tlbID) );
+        const __m256i step = _mm256_set1_epi64x( 4LL << 12 );
+        __m256i       indx = _mm256_set_epi64x( 3LL << 12, 2LL << 12, 1LL << 12, 0 );
+
+        for (i=0; i < TLBN; i += 4)
+        {
+            __m256i x = _mm256_xor_si256( _mm256_loadu_si256( (const __m256i*) &regs->tlb.main[i]  ),
+                                          _mm256_loadu_si256( (const __m256i*) &regs->tlb.vaddr[i] ));
+            int     m = _mm256_movemask_pd( _mm256_castsi256_pd(
+                            _mm256_cmpeq_epi64( _mm256_xor_si256( x, indx ), want )));
+            if (m)
+            {
+                if (m & 1) regs->tlb.acc[i+0] = 0;
+                if (m & 2) regs->tlb.acc[i+1] = 0;
+                if (m & 4) regs->tlb.acc[i+2] = 0;
+                if (m & 8) regs->tlb.acc[i+3] = 0;
+            }
+            indx = _mm256_add_epi64( indx, step );
+        }
+        return;
+    }
+#endif
 
     shift = (regs->arch_mode == ARCH_370_IDX) ? 11 : 12;
 
     for (i=0; i < TLBN; i++)
     {
-        if (MAINADDR( regs->tlb.main[i], (regs->tlb.TLB_VADDR(i) | (i << shift)) ) == mainwid)
+        /* (the tlbID must be compared separately: it's up to 22 bits
+           long, so its high order bits overlap those of the index) */
+        if (1
+            && (regs->tlb.TLB_VADDR(i) & TLBID_BYTEMASK) == regs->tlbID
+            && MAINADDR( regs->tlb.main[i], ((regs->tlb.TLB_VADDR(i) & TLBID_PAGEMASK) | ((VADR) i << shift)) ) == main
+        )
         {
             regs->tlb.acc[i] = 0;
 
