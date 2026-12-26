@@ -9,7 +9,7 @@
 /*-------------------------------------------------------------------*/
 /*                                                                   */
 /* This header file contains the following functions, defined as     */
-/* either normal unoptimzed C code, or else as hand-tuned optimized  */
+/* either normal unoptimized C code, or else as hand-tuned optimized */
 /* assembler-assisted functions for the given machine architecture:  */
 /*                                                                   */
 /*   Atomic COMPARE-AND-EXCHANGE functions:                          */
@@ -693,7 +693,7 @@ inline void store_dw_e2k_noswap ( volatile void* ptr, U64 value )
 /*-------------------------------------------------------------------
  * OBTAIN/RELEASE_MAINLOCK is by default identical to
  * OBTAIN/RELEASE_MAINLOCK_UNCONDTIONAL but can be nullified in case
- * the required assists are present unless MAINLOCK_ALWAYS overriden.
+ * the required assists are present unless MAINLOCK_ALWAYS overridden.
  *-------------------------------------------------------------------*/
 
 #if (! defined( MAINLOCK_ALWAYS )) \
@@ -971,13 +971,26 @@ inline int cmpxchg16(U64 *old1, U64 *old2, U64 new1, U64 new2, volatile void *pt
 /*-------------------------------------------------------------------*/
 /*                      Hardware Sync                                */
 /*-------------------------------------------------------------------*/
-#if defined( OPTION_HARDWARE_SYNC_ALL ) || defined( OPTION_HARDWARE_SYNC_BCR_ONLY )
-  #if defined( _MSVC_ )
-    #pragma intrinsic              ( _mm_mfence )
-    #define HARDWARE_SYNC()          _mm_mfence()
-  #else // gcc presumed
-    #define HARDWARE_SYNC()         __sync_synchronize()
-  #endif // (which compiler)
+#if defined( _MSVC_ )
+  #pragma intrinsic                ( _mm_mfence )
+  #define HARDWARE_SYNC()            _mm_mfence()
+#else // gcc presumed
+  #define HARDWARE_SYNC()           __sync_synchronize()
+#endif // (which compiler)
+
+/*-------------------------------------------------------------------*/
+/*            Tell the host CPU that this is a spin loop             */
+/*-------------------------------------------------------------------*/
+#if defined( _MSVC_ ) && (defined( _M_IX86 ) || defined( _M_X64 ))
+  #define CPU_RELAX()               _mm_pause()
+#elif defined( _MSVC_ ) && defined( _M_ARM64 )
+  #define CPU_RELAX()               __yield()
+#elif defined( __i386__ ) || defined( __x86_64__ )
+  #define CPU_RELAX()               __builtin_ia32_pause()
+#elif defined( __aarch64__ )
+  #define CPU_RELAX()               __asm__ __volatile__( "yield" )
+#else
+  #define CPU_RELAX()               ((void)0)
 #endif
 
 #endif /* _MACHDEP_H */

@@ -14,7 +14,7 @@
 /*-------------------------------------------------------------------*/
 /*                                                                   */
 /* The below are all known facility bits defined by IBM as of the    */
-/* latest z/Architecture Pinciples of Operation.  They correspond    */
+/* latest z/Architecture Principles of Operation.  They correspond   */
 /* to similarly named 'FEATURE_XXX" #defines listed in featall.h.    */
 /*                                                                   */
 /* Their names (minus the 'STFL_' prefix) are used by the FT macro   */
@@ -39,7 +39,7 @@
                                                are installed             */
 #define STFL_001_ZARCH_INSTALLED       1    /* z/Arch mode is available on
                                                this processor            */
-#define STFL_002_ZARCH_ACTIVE          2    /* z/Architecture architecural
+#define STFL_002_ZARCH_ACTIVE          2    /* z/Architecture architectural
                                                mode active. When bit 2 and
                                                168 are both zero, ESA/390
                                                mode is active. When bit 2
@@ -257,7 +257,7 @@
 
 #define STFL_085_UNDEFINED            85    /* Undefined                 */
 #define STFL_086_UNDEFINED            86    /* Undefined                 */
-#define STFL_087_UNDEFINED            87    /* Undefined                 */
+#define STFL_087_PLO_EXTENSION        87    /* PLO-extension facility    */
 #define STFL_088_UNDEFINED            88    /* Undefined                 */
 #define STFL_089_UNDEFINED            89    /* Undefined                 */
 #define STFL_090_UNDEFINED            90    /* Undefined                 */
@@ -465,9 +465,11 @@
                                                134, 152 and 192 are also
                                                one.                      */
 
-#define STFL_200_IBM_INTERNAL        153    /* IBM internal use          */
+#define STFL_200_IBM_INTERNAL        200    /* IBM internal use          */
 
-#define STFL_IBM_LAST_BIT            200    /* Last defined IBM facility */
+#define STFL_201_CONCURRENT_FUNC     201    /* Concurrent Functions Facility */
+
+#define STFL_IBM_LAST_BIT            201    /* Last defined IBM facility */
 
 #define STFL_IBM_BY_SIZE        (ROUND_UP( STFL_IBM_LAST_BIT, 8 ) / 8)
 #define STFL_IBM_DW_SIZE        (ROUND_UP( STFL_IBM_BY_SIZE, sizeof( DW )) / sizeof( DW ))

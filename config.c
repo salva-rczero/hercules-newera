@@ -71,7 +71,7 @@ DISABLE_GCC_UNUSED_FUNCTION_WARNING;
 /* nor can you call "ARCH_DEP(func)(args)" anywhere in your code!    */
 /*                                                                   */
 /* Basically you MUST NOT use any architecture dependent macro that  */
-/* is #defined in the "feature.h" header.  If you you need to use    */
+/* is #defined in the "feature.h" header.  If you need to use        */
 /* any of them, then your function MUST be an "ARCH_DEP" function    */
 /* that is placed within the ARCH_DEP section at the beginning of    */
 /* this module where it can be compiled multiple times, once for     */
@@ -782,7 +782,7 @@ int     i;                              /* Loop index                */
         return 0;
     }
 
-    /* Restore group ptr that that 'free_group' may have set to NULL */
+    /* Restore group ptr that 'free_group' may have set to NULL */
     dev->group = group;
 
     /* Obtain the device lock. ret_devblk will release it */
@@ -1020,7 +1020,7 @@ DLL_EXPORT bool are_cpu_thread( int* cpunum )
     if (cpunum)
         *cpunum = -1;
 
-    return false;               // (we are NOT a CPU thead)
+    return false;               // (we are NOT a CPU thread)
 }
 
 /*-------------------------------------------------------------------*/
@@ -1041,6 +1041,21 @@ DLL_EXPORT bool is_diag_instr()
 
     /* Return TRUE/FALSE boolean as appropriate */
     return regs->diagnose ? true : false;
+}
+
+/*-------------------------------------------------------------------*/
+/* End of a CPU's wait for another CPU to be (de)configured          */
+/*                                                                   */
+/* intwait was on while we waited, so SYNCHRONIZE_CPUS may have      */
+/* counted us as being at a sync point: let it finish first. This    */
+/* can release intlock, so it must be the last thing that is done.   */
+/*-------------------------------------------------------------------*/
+static void end_config_wait( REGS* regs )
+{
+    while (sysblk.syncing)
+        wait_condition( &sysblk.sync_done_cond, &sysblk.intlock );
+
+    regs->intwait = false;
 }
 
 /*-------------------------------------------------------------------*/
@@ -1102,14 +1117,14 @@ int configure_cpu( int target_cpu )
         while (sysblk.regs[ target_cpu ]->cpustate != CPUSTATE_STOPPED)
             wait_condition( &sysblk.cpucond, &sysblk.intlock );
 
-        if (arecpu)
-            sysblk.regs[ ourcpu ]->intwait = false;
-
 #if defined( FEATURE_011_CONFIG_TOPOLOGY_FACILITY )
         /* Set topology-change-report-pending condition */
         if (FACILITY_ENABLED( 011_CONFIG_TOPOLOGY, sysblk.regs[ target_cpu ]))
             sysblk.topchnge = 1;
 #endif
+
+        if (arecpu)
+            end_config_wait( sysblk.regs[ ourcpu ]);
     }
 
     return 0;
@@ -1148,10 +1163,6 @@ int deconfigure_cpu( int target_cpu )
             /* Wait for CPU thread to terminate */
             while (IS_CPU_ONLINE( target_cpu ))
                 wait_condition( &sysblk.cpucond, &sysblk.intlock );
-
-            /* (if we're a cpu thread) */
-            if (arecpu)
-                sysblk.regs[ ourcpu ]->intwait = false;
 
             /* Wait for cpu_thread to completely exit */
             join_thread( sysblk.cputid[ target_cpu ], NULL );
@@ -1193,6 +1204,9 @@ int deconfigure_cpu( int target_cpu )
         if (FACILITY_ENABLED_DEV( 011_CONFIG_TOPOLOGY ))
             sysblk.topchnge = 1;
 #endif
+
+        if (arecpu)
+            end_config_wait( sysblk.regs[ ourcpu ]);
     }
 
     return 0;
@@ -1260,7 +1274,7 @@ int configure_maxcpu( int maxcpu )
     int rc = 0;
     OBTAIN_INTLOCK( NULL );
     {
-        /* Requested maxumim must be <= absolute maximum possible */
+        /* Requested maximum must be <= absolute maximum possible */
         if (maxcpu > MAX_CPU_ENGS)
         {
             RELEASE_INTLOCK( NULL );
@@ -1384,6 +1398,8 @@ int     i;                              /* Loop index                */
         */
         if (dev->buf && dev->buf == dev->prev_buf)
             free_aligned( dev->buf );
+        else if (dev->prev_buf)
+            free_aligned( dev->prev_buf );
 
         dev->buf = dev->prev_buf = malloc_aligned( dev->bufsize, _4K );
 
@@ -1768,7 +1784,7 @@ static int parse_lcss( const char* spec, char** rest, int verbose )
     {
         if (verbose)
         {
-            // "Unspecified error occured while parsing Logical Channel Subsystem Identification"
+            // "Unspecified error occurred while parsing Logical Channel Subsystem Identification"
             WRMSG( HHC01466, "E" );
         }
         free( wrk );
@@ -2082,7 +2098,7 @@ DLL_EXPORT size_t parse_devnums( const char* spec, DEVNUMSDESC* dd )
                 break;
             }
 
-            /* check current range doesn't completelly overlap existing range */
+            /* check current range doesn't completely overlap existing range */
             if (cuu1 < dgrs[i].cuu1 && cuu2 > dgrs[i].cuu2)
             {
                 duplicate = 1;

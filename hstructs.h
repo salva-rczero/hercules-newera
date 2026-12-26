@@ -49,7 +49,7 @@
 //  since it should thus *always* end up being defined as a U64.
 //
 //  Using any OTHER type of build architecture dependent constant
-//  in any of the below strutures would be a SERIOUS ARCHITECTURE
+//  in any of the below structures would be a SERIOUS ARCHITECTURE
 //  DEPENDENCY VIOLATION!
 //
 //---------------------------------------------------------------------
@@ -90,6 +90,10 @@
 /*  bits.  ... There is no support in GCC for expressing an integer  */
 /*  constant of type __int128 for targets with long long integer     */
 /*  less than 128 bits wide."                                        */
+/*                                                                   */
+/* In addition to not having adequate __uint128_t s/p-rintf format   */
+/* support, the macro F_CPU_BITARG is introduced for values used by  */
+/* F_CPU_BITMAP. Decomposing 128-bit types to 64-bit when required.  */
 /*-------------------------------------------------------------------*/
 
 #if MAX_CPU_ENGS <= 0
@@ -97,14 +101,15 @@
 #elif MAX_CPU_ENGS <= 32
     typedef U32                 CPU_BITMAP;
     #define F_CPU_BITMAP        "%8.8"PRIX32
+    #define F_CPU_BITARG(X)     (CPU_BITMAP)(X)
 #elif MAX_CPU_ENGS <= 64
     typedef U64                 CPU_BITMAP;
     #define F_CPU_BITMAP        "%16.16"PRIX64
+    #define F_CPU_BITARG(X)     (CPU_BITMAP)(X)
 #elif MAX_CPU_ENGS <= 128
-  typedef __uint128_t         CPU_BITMAP;
-  // ZZ FIXME: No printf format support for __uint128_t yet, so we will incorrectly display...
-  #define SUPPRESS_128BIT_PRINTF_FORMAT_WARNING
-  #define F_CPU_BITMAP        "%16.16"PRIX64
+    typedef __uint128_t         CPU_BITMAP;
+    #define F_CPU_BITMAP        "%016"PRIx64 "%016"PRIx64
+    #define F_CPU_BITARG(X)     (U64)((X) >> 64), (U64)(X)
 #else
   #error MAX_CPU_ENGS cannot exceed 128
 #endif
@@ -122,7 +127,7 @@ typedef struct {
 /*       Structure definition for CPU register context               */
 /*-------------------------------------------------------------------*/
 /*                                                                   */
-/* Note: REGS is very susceptable to performance problems due to     */
+/* Note: REGS is very susceptible to performance problems due to     */
 /*       key fields either crossing or split across cache line       */
 /*       boundaries. In addition, if allocated in the stack, the     */
 /*       allocation unit is frequently on an 8-byte boundary rather  */
@@ -169,7 +174,7 @@ struct REGS {                           /* Processor registers       */
         PSW     psw;                    /* Program status word       */
 
         ALIGN_128
-        BYTE    malfcpu                 /* Malfuction alert flags    */
+        BYTE    malfcpu                 /* Malfunction alert flags   */
                     [ MAX_CPU_ENGS ];   /* for each CPU (1=pending)  */
 
         ALIGN_128
@@ -271,6 +276,7 @@ struct REGS {                           /* Processor registers       */
                 host:1,                 /* REGS are hostregs         */
                 guest:1,                /* REGS are guestregs        */
                 diagnose:1;             /* Diagnose instr executing  */
+        unsigned int:0;                 /* Move to next storage unit */
         unsigned int                    /* Flags (intlock serialized)*/
                 dummy:1,                /* 1=Dummy regs structure    */
                 configured:1,           /* 1=CPU is online           */
@@ -300,11 +306,16 @@ struct REGS {                           /* Processor registers       */
 
         U64     rcputime;               /* Real CPU time used (us)   */
         U64     bcputime;               /* Base (reset) CPU time (us)*/
-        U64     prevcount;              /* Previous instruction count*/
-        U32     instcount;              /* Instruction counter       */
+        U64     prevcount;              /* instcount at last timer   */
+                                        /* tick (MIPS rate snapshot) */
+        U64     instcount;              /* Instruction counter, mono-*/
+                                        /* tonic, written only by the*/
+                                        /* CPU thread (no atomics)   */
         U32     mipsrate;               /* Instructions per second   */
         U32     siocount;               /* SIO/SSCH counter          */
         U32     siosrate;               /* IOs per second            */
+        int     looppairs;              /* Pairs done in the current */
+                                        /* run_cpu_loops burst       */
         U64     siototal;               /* Total SIO/SSCH count      */
 
         int     cpupct;                 /* Percent CPU busy          */
@@ -376,7 +387,7 @@ struct REGS {                           /* Processor registers       */
         RADR    sie_xso;                /* eXpanded Storage Origin   */
         RADR    sie_xsl;                /* eXpanded Storage Limit    */
         RADR    sie_rcpo;               /* Ref and Change Preserv.   */
-        RADR    sie_scao;               /* System Contol Area        */
+        RADR    sie_scao;               /* System Control Area       */
         S64     sie_epoch;              /* TOD offset in state desc. */
 #endif
         unsigned int
@@ -400,7 +411,9 @@ struct REGS {                           /* Processor registers       */
       * used during synchronize broadcast (cpu<->cpu communication)
       */
         ALIGN_8
-        bool    intwait;                /* true = Waiting on intlock */
+        volatile bool intwait;          /* true = Waiting on intlock
+                                           (only turned off by this
+                                           CPU while holding intlock)*/
         BYTE    inst[8];                /* Fetched instruction when
                                            instruction crosses a page
                                            boundary                  */
@@ -665,6 +678,16 @@ enum OPERATION_MODE
 #endif
 
 /*-------------------------------------------------------------------*/
+/* Instruction and SIOs count history (mips cmd)                     */
+/*-------------------------------------------------------------------*/
+struct IC_SIO_HISTORY
+{
+    U64     time;              /* Time in microseconds       */
+    U64     instcount;         /* Instruction count          */
+    U64     sioscount;         /* SIOs count                 */
+};
+
+/*-------------------------------------------------------------------*/
 /* System configuration block                                        */
 /*-------------------------------------------------------------------*/
 struct SYSBLK {
@@ -682,13 +705,17 @@ struct SYSBLK {
   const char  **bld_opts;               /* Build options             */
   const char  **extpkg_vers;            /* External Package versions */
 
+        char*   gui_verstr;             /* EXTERNALGUI version str   */
+        U32     gui_vernum;             /* EXTERNALGUI version num   */
+        LOCK    gui_msglock;            /* EXTERNALGUI message lock  */
+
         bool    ulimit_unlimited;       /* ulimit -c unlimited       */
         bool    is_debugger_present;    /* gdb debugger present?     */
         pid_t   hercules_pid;           /* Process Id of Hercules    */
         time_t  impltime;               /* TOD system was IMPL'ed    */
         LOCK    bindlock;               /* Sockdev bind lock         */
         LOCK    config;                 /* (Re)Configuration Lock    */
-        int     arch_mode;              /* Architecturual mode       */
+        int     arch_mode;              /* Architectural mode        */
                                         /* 0 == S/370   (ARCH_370_IDX)   */
                                         /* 1 == ESA/390 (ARCH_390_IDX)   */
                                         /* 2 == ESAME   (ARCH_900_IDX)   */
@@ -1061,13 +1088,15 @@ atomic_update64( &sysblk.txf_stats[ contran ? 1 : 0 ].txf_ ## ctr, +1 )
                                         /*     Operation Exceptions  */
                 noch9oflow:1,           /* Suppress CH9 O'Flow trace */
                 devnameonly:1,          /* Display only dev filename */
-                config_processed;       /* config file processed     */
+                config_processed,       /* config file processed     */
+                no_oops_icon;           /* Silent "OOPS!" dialog     */
         int     quitmout;               /* quit timeout value        */
         U32     ints_state;             /* Common Interrupts Status  */
         CPU_BITMAP config_mask;         /* Configured CPUs           */
         CPU_BITMAP started_mask;        /* Started CPUs              */
         CPU_BITMAP waiting_mask;        /* Waiting CPUs              */
         U16     breakasid;              /* Break ASID                */
+        BYTE    breakasid_arn;          /* Break ASID ARN            */
         U64     breakaddr[2];           /* Break address range       */
         U64     traceaddr[2];           /* Tracing address range     */
         U64     auto_trace_beg;         /* Automatic t+ instcount    */
@@ -1111,6 +1140,10 @@ atomic_update64( &sysblk.txf_stats[ contran ? 1 : 0 ].txf_ ## ctr, +1 )
         CPU_BITMAP sync_mask;           /* CPU mask for syncing CPUs */
         COND    all_synced_cond;        /* Sync in progress COND     */
         COND    sync_done_cond;         /* Synchronization done COND */
+        int     sync_spins;             /* SYNCSPIN: how long to spin
+                                           before sleeping; 0 = never*/
+        volatile bool sync_parking;     /* Hint: the CPU that wants to
+                                           sync is holding intlock   */
 
 #if defined( OPTION_SHARED_DEVICES )
         LOCK    shrdlock;               /* shrdport LOCK             */
@@ -1141,6 +1174,8 @@ atomic_update64( &sysblk.txf_stats[ contran ? 1 : 0 ].txf_ ## ctr, +1 )
 
         char    *cnslport;              /* console port string       */
         char    *sysgport;              /* SYSG console port string  */
+        char    *wscnslport;            /* WebSocket console port    */
+                                        /* (NULL = WS not enabled)   */
         char    **herclogo;             /* Constructed logo screen   */
         char    *logofile;              /* File name of logo file    */
         size_t  logolines;              /* Logo file number of lines */
@@ -1169,8 +1204,73 @@ atomic_update64( &sysblk.txf_stats[ contran ? 1 : 0 ].txf_ ## ctr, +1 )
         TFSIT*      s370_sit;           /* store_int_timer           */
         TFGCT*      gct;                /* get_cpu_timer             */
 
+        /*-----------------------------------------------------------*/
+        /* Hardware Management Console Watchdog Timer (Diagnose 288) */
+        /*-----------------------------------------------------------*/
+        LOCK    hmcwdt_lock;            /* LOCK for below fields     */
+
+        unsigned char                   /* Flags                     */
+                hmcwdt_enabled:1,       /* 1=Watchdog timer enabled  */
+                hmcwdt_active:1,        /* 1=timer is active         */
+                hmcwdt_canceled:1,      /* 1=shutdown timer          */
+                hmcwdt_doing_cmds:1,    /* 1=actioning cmds          */
+                hmcwdt_debug:1;         /* 1=debug mode              */
+
+        char    hmcwdt_cmdsep;          /* Separator char for cmds   */
+        char*   hmcwdt_cmds;            /* cmds to execute on        */
+                                        /*    watchdog timer trigger */
+        U64     hmcwdt_expire_time;     /* Watchdog timer expire usec*/
+        TID     hmcwdt_tid;             /* Thread-id: watchdog timer */
+
+        /*-----------------------------------------------------------*/
+        /* instcount history                                         */
+        /*-----------------------------------------------------------*/
+#define OBTAIN_IC_HISTORY_LOCK( )   obtain_lock(  &sysblk.ic_history_lock)
+#define RELEASE_IC_HISTORY_LOCK( )  release_lock( &sysblk.ic_history_lock)
+#define IC_HISTORY_SIZE             900 /* Number of history entries */
+#define IC_HISTORY_AVG_OVER          15 /* Average over seconds      */
+#define IC_HISTORY_PERIOD       1000000 /*  1 second                 */
+#define IC_HISTORY_THREAD_INT       500 /* 500 microseconds- default */
+#define IC_HISTORY_THREAD_INT_MIN    25 /*  25 microseconds- minimum */
+#define IC_HISTORY_THREAD_INT_MAX 250000/* 0.25 seconds    - maximum */
+#define IC_HISTORY( indx )              sysblk.pic_sio_history[ (indx) ]
+#define PRIOR_IC_HISTORY( indx )        sysblk.pic_sio_history[ (indx) == 0 ? IC_HISTORY_SIZE -1 : (indx) - 1 ]
+#define PRIOR_PRIOR_IC_HISTORY( indx )  sysblk.pic_sio_history[ (indx) == 0 ? IC_HISTORY_SIZE -2 : ( (indx) == 1 ? IC_HISTORY_SIZE -1 : (indx) - 2 ) ]
+
+#define AVG_OVER_IC_HISTORY( indx )     sysblk.pic_sio_history[ (indx) < sysblk.ic_history_avg_over  ? \
+                                                                  IC_HISTORY_SIZE + ( (indx) - sysblk.ic_history_avg_over ) : \
+                                                                  ( (indx) - sysblk.ic_history_avg_over ) ]
+
+        LOCK    ic_history_lock;        /* LOCK for below fields     */
+        TID     ic_history_tid;         /* Thread-id: history timer  */
+
+        IC_SIO_HISTORY*  pic_sio_history; /* pointer to history table*/
+
+        bool    ic_history_panel_enabled; /*panel display is enabled */
+        bool    ic_history_enabled;            /* history is enabled */
+        U32     ic_history_interval;           /* timer interval     */
+        bool    ic_history_empty;              /* history is empty   */
+        U32     ic_history_avg_over;       /* avg is over seconds    */
+        U32     ic_history_next;        /* IDX: next history entry   */
+        U64     ic_history_avg_time;      /* current average time    */
+
+                                           /* calculated rates       */
+        double  ic_history_peak_mips;      /* peak interval MIPS     */
+        double  ic_history_current_mips;   /* current interval MIPS  */
+        double  ic_history_peak_avg_mips;  /* peak average MIPS      */
+        double  ic_history_current_avg_mips; /* current average MIPS */
+
+        double  ic_history_peak_sios;      /* peak interval SIOs     */
+        double  ic_history_current_sios;   /* current interval SIOs  */
+        double  ic_history_peak_avg_sios;  /* peak average SIOs      */
+        double  ic_history_current_avg_sios; /* current average SIOs */
+
         /* Merged Counters for all CPUs                              */
-        U64     instcount;              /* Instruction counter       */
+        U64     instcount_base;         /* Instructions of removed   */
+                                        /* CPUs; total = base + sum  */
+                                        /* of per-CPU counters: see  */
+                                        /* sysblk_instcount()        */
+        U64     sioscount;              /* SIOs counter              */
         U32     mipsrate;               /* Instructions per second   */
         U32     siosrate;               /* IOs per second            */
 
@@ -1305,6 +1405,19 @@ struct TELNET {
         BYTE    send_err;               /* Socket send() failure     */
         BYTE    overflow;               /* Too much data accumulated */
         BYTE    overrun;                /* Unexpected extra data     */
+
+        /* ---- WebSocket bridge state (only used if is_websocket) ---- */
+        BYTE    is_websocket;           /* 1 = wrap I/O in WS frames */
+        BYTE    ws_close_sent;          /* 1 = WS Close frame sent   */
+        BYTE   *ws_inbuf;               /* Raw bytes from socket     */
+                                        /* (partial WS frames buffer)*/
+        size_t  ws_inbuf_size;          /* Allocated size of ws_inbuf*/
+        size_t  ws_inbuf_used;          /* Bytes currently held      */
+        BYTE   *ws_payload;             /* Decoded payload FIFO      */
+                                        /* (already-unmasked data    */
+                                        /*  ready for telnet_recv)   */
+        size_t  ws_payload_size;        /* Allocated size            */
+        size_t  ws_payload_used;        /* Bytes currently held      */
 };
 
 
@@ -1387,7 +1500,7 @@ struct DEVBLK {                         /* Device configuration block*/
         /*  device i/o scheduling fields...                          */
 
         TID     tid;                    /* Thread-id executing CCW   */
-        int     priority;               /* I/O q scehduling priority */
+        int     priority;               /* I/O q scheduling priority */
         DEVBLK *nextioq;                /* -> next device in I/O q   */
         IOINT   ioint;                  /* Normal i/o interrupt
                                                queue entry           */
@@ -1495,7 +1608,7 @@ struct DEVBLK {                         /* Device configuration block*/
                 himdev:1,               /* 1=is a HIM device         */
                 debug:1,                /* 1=generic debug flag      */
                 reinit:1;               /* 1=devinit, not attach     */
-
+        unsigned int:0;                 /* Move to next storage unit */
         unsigned int                    /* Device state - serialized
                                             by dev->lock             */
                 busy:1,                 /* 1=Device is busy          */
@@ -1570,6 +1683,7 @@ struct DEVBLK {                         /* Device configuration block*/
                                            in keyboard read buffer   */
         COND    kbcond;                 /* Wait for keyb condition   */
         int     kbwaiters;              /* Number of keyb waiters    */
+        u_int   kbinput;                /* Count of keyboard inputs  */
         u_int   eab3270:1;              /* 1=Extended attributes     */
         u_int   ewa3270:1;              /* 1=Last erase was EWA      */
         u_int   prompt1052:1;           /* 1=Prompt for linemode i/p */
@@ -1630,7 +1744,7 @@ struct DEVBLK {                         /* Device configuration block*/
         int     ctce_attn_delay;        /* CTCE pre-ATTN delay       */
         TID     ctce_listen_tid;        /* CTCE_ListenThread ID      */
         u_int   ctce_contention_loser:1;/* CTCE cmd collision        */
-        u_int   ctce_ccw_flags_cc:1;    /* CTCE ccw in progres       */
+        u_int   ctce_ccw_flags_cc:1;    /* CTCE ccw in progress      */
         u_int   ctce_ficon:1;           /* CTCE type FICON           */
         u_int   ctce_remote_xmode:1;    /* CTCE y-side Ext mode      */
         u_int   ctce_system_reset:1;    /* CTCE initialized          */
@@ -1740,7 +1854,7 @@ struct DEVBLK {                         /* Device configuration block*/
         u_int   sns_pending:1;          /* Contingency Allegiance    */
                                         /* - means : don't build a   */
                                         /* sense on X'04' : it's     */
-                                        /* aleady there              */
+                                        /* already there             */
                                         /* NOTE : flag cleared by    */
                                         /*        sense command only */
                                         /*        or a device init   */
@@ -1897,6 +2011,15 @@ struct DEVBLK {                         /* Device configuration block*/
         BYTE    cckd64:1;               /* 1=CCKD64/CFBA64           */
         BYTE    devcache:1;             /* 0 = device cache off
                                            1 = device cache on       */
+        /*
+         * MSVC allocates bit-fields within storage units based on their
+         * underlying type, inserting padding when necessary to prevent a
+         * bit-field from crossing a boundary defined by that type.
+         *
+         * To match this behavior across compilers, use a zero-width field
+         * of the NEXT type to explicitly force the allocation boundary.
+         */
+        u_int   :0;                     /* Move to next storage unit */
         u_int   ckd3990:1;              /* 1=Control unit is 3990    */
         u_int   ckd3880:1;              /* 1=Control unit is 3880    */
         u_int   ckdxtdef:1;             /* 1=Define Extent processed */
@@ -1921,6 +2044,11 @@ struct DEVBLK {                         /* Device configuration block*/
                                         /* Line above ISW20030819-1  */
         u_int   ckdfakewr:1;            /* 1=Fake successful write
                                              for read only file      */
+        u_int   ckdUCnxt:1;             /* 1=CMDREJ next chained CCW     :AE: */
+        u_int   ckdPostRSSD:1;          /* 1=Prev CCW was RSSD           :AE: */
+        u_int   ckdPostSSM:1;           /* 1=Prev CCW was SSM            :AE: */
+        /* See comment above */
+        BYTE    :0;                     /* Force alignment to next byte */
         BYTE    ckdnvs:1;               /* 1=NVS defined             */
         BYTE    ckdraid:1;              /* 1=RAID device             */
         U16     ckdssdlen;              /* #of bytes of data prepared

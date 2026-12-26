@@ -41,7 +41,7 @@ CPU_BITMAP      intmask = 0;            /* Interrupt CPU mask        */
     if (!sysblk.hicpu)
       return;
 
-    /* Access the diffent register contexts with the intlock held */
+    /* Access the different register contexts with the intlock held */
     OBTAIN_INTLOCK(NULL);
 
     /* Check for [1] clock comparator, [2] cpu timer, and
@@ -241,9 +241,16 @@ bool    txf_PPA;                        /* true == PPA assist needed */
                     }
 
                     /* Calculate instructions per second */
-                    mipsrate = regs->instcount;
-                    regs->instcount   =  0;
-                    regs->prevcount += mipsrate;
+                    {
+                        /* regs->instcount is monotonic and written only by
+                           the CPU thread: never reset it from here (that
+                           lost counts and made totals go backwards). */
+                        U64 now_count = regs->instcount;
+                        /* (a CPU reset may have cleared the counter) */
+                        mipsrate = now_count >= regs->prevcount
+                                 ? now_count - regs->prevcount : 0;
+                        regs->prevcount = now_count;
+                    }
                     mipsrate = diffrate(mipsrate, one_sec);
                     regs->mipsrate = mipsrate;
                     total_mips += mipsrate;
@@ -450,3 +457,214 @@ void* rubato_thread( void* argp )
 
 } /* end function rubato_thread */
 #endif /* defined( _FEATURE_073_TRANSACT_EXEC_FACILITY ) */
+
+/*-----------------------------------------------------------*/
+/*  IC_SIO_HISTORY                                           */
+/*-----------------------------------------------------------*/
+/*  history of instruction and SIO counts for mips cmd       */
+/*-----------------------------------------------------------*/
+
+/*-----------------------------------------------------------*/
+/*  Get U64 Microsecond Time                                 */
+/*-----------------------------------------------------------*/
+static inline U64 get_us_time( )
+{
+           U64 us        =  0;
+    static U32 msg_limit = 10;
+
+    if( get_host_microsecond_time( &us ) != 0 && msg_limit > 0 )
+    {
+        // "HHC00001 "%s%s""
+        WRMSG( HHC00001, "E", "get_us_time: get_host_microsecond_time failed: ", strerror(errno) );
+        msg_limit--;
+    }
+
+    return us;
+}
+
+/*-----------------------------------------------------------*/
+/*  Instruction Counter History Thread                       */
+/*-----------------------------------------------------------*/
+/* Note: This thread records a history of instruction counts */
+/*       for "IC_HISTORY_SIZE" seconds.                      */
+/*-----------------------------------------------------------*/
+void* ic_history_thread( void* arg )
+{
+    int   rc;
+    U64   update_time;          // Next update time in microseconds
+    U64   now_time;             // Current time in microseconds
+    U64   now_instcount;        // Current instruction count
+    U64   now_sioscount;        // Current SIOs count
+    IC_SIO_HISTORY* p_ic_sio_history;
+
+    U64   ic_inst_avg_cnt;
+    U64   ic_inst_interval_cnt;
+
+    U64   ic_sios_avg_cnt;
+    U64   ic_sios_interval_cnt;
+
+    U64   ic_interval_time;
+    U64   ic_avg_time;
+
+    UNREFERENCED( arg );
+    UNREFERENCED( rc );
+
+    /* Set instruction history count priority to CPU                */
+    /* thread priority as this thread is just getting the           */
+    /* instruction count and should not be competing with           */
+    /* CPU threads.                                                 */
+    /* No real impact as it should just be waiting anyway           */
+    /* until the next update time.                                  */
+    SET_THREAD_PRIORITY( sysblk.cpuprio, sysblk.qos_user_initiated );
+    LOG_THREAD_BEGIN( IC_HISTORY_THREAD_NAME );
+
+    OBTAIN_IC_HISTORY_LOCK( );
+    {
+        sysblk.pic_sio_history = malloc( sizeof( IC_SIO_HISTORY ) * IC_HISTORY_SIZE );
+
+        if( sysblk.pic_sio_history == NULL )
+        {
+            // "HMC Instruction Counter History: %s: %s"
+            WRMSG( HHC01958, "E", "malloc failed", strerror(errno));
+            RELEASE_IC_HISTORY_LOCK( );
+            return NULL;
+        }
+
+        /* Clear the system instruction counter history */
+        /* Clear ic_history */
+        memset( sysblk.pic_sio_history, 0, sizeof( IC_SIO_HISTORY ) * IC_HISTORY_SIZE);
+
+        sysblk.ic_history_enabled = true;
+        sysblk.ic_history_empty = true;
+        sysblk.ic_history_interval = (sysblk.ic_history_interval == 0) ? IC_HISTORY_THREAD_INT   : sysblk.ic_history_interval;
+        sysblk.ic_history_avg_over = (sysblk.ic_history_avg_over == 0) ? IC_HISTORY_AVG_OVER + 1 : sysblk.ic_history_avg_over;
+        sysblk.ic_history_next = 0;
+        sysblk.ic_history_avg_time = 0;
+
+        //saved mips rates
+        sysblk.ic_history_peak_mips = 0.0;
+        sysblk.ic_history_current_mips = 0.0;
+        sysblk.ic_history_peak_avg_mips = 0.0;
+        sysblk.ic_history_current_avg_mips = 0.0;
+
+        //saved sios rates
+        sysblk.ic_history_peak_sios = 0.0;
+        sysblk.ic_history_current_sios = 0.0;
+        sysblk.ic_history_peak_avg_sios = 0.0;
+        sysblk.ic_history_current_avg_sios = 0;
+
+        /* initialize update history time */
+        update_time = get_us_time( ) +  IC_HISTORY_PERIOD;
+    }
+    RELEASE_IC_HISTORY_LOCK( );
+
+    /* History Instruction Counter thread main loop - enabled and not shutdown */
+    while ( sysblk.ic_history_enabled && !sysblk.shutdown )
+    {
+        OBTAIN_IC_HISTORY_LOCK( );
+        {
+            now_time      = get_us_time( );
+            now_sioscount = sysblk.sioscount;
+
+            /* timer expired? */
+            if ( update_time <= now_time )
+            {
+                /* (sum of the per-CPU counters: only once per period,
+                   not at every wakeup of this thread) */
+                now_instcount = sysblk_instcount();
+
+                /* reset the timer */
+                update_time = now_time + IC_HISTORY_PERIOD;
+
+                /* save period ic, sios and time  */
+                p_ic_sio_history = &sysblk.pic_sio_history[ sysblk.ic_history_next ];
+                p_ic_sio_history->time       = now_time;
+                p_ic_sio_history->instcount  = now_instcount;
+                p_ic_sio_history->sioscount  = now_sioscount;
+
+                /* move to next history entry */
+                sysblk.ic_history_next++;
+                if( sysblk.ic_history_next >= IC_HISTORY_SIZE )
+                {
+                    sysblk.ic_history_next = 0;
+                    sysblk.ic_history_empty= false;
+                }
+
+                /* do not calculate interval until we have sufficient history */
+                if ( !sysblk.ic_history_empty || (sysblk.ic_history_empty && sysblk.ic_history_next > 1 ) )
+                {
+                    // interval counts and time
+                    ic_inst_interval_cnt  = PRIOR_IC_HISTORY( sysblk.ic_history_next ).instcount - PRIOR_PRIOR_IC_HISTORY( sysblk.ic_history_next ).instcount;
+                    ic_sios_interval_cnt  = PRIOR_IC_HISTORY( sysblk.ic_history_next ).sioscount - PRIOR_PRIOR_IC_HISTORY( sysblk.ic_history_next ).sioscount;
+                    ic_interval_time      = PRIOR_IC_HISTORY( sysblk.ic_history_next ).time      - PRIOR_PRIOR_IC_HISTORY( sysblk.ic_history_next ).time;
+
+                    //check peak MIPS value
+                    sysblk.ic_history_current_mips = (double) ic_inst_interval_cnt / (double) ic_interval_time;
+                    if (sysblk.ic_history_current_mips > sysblk.ic_history_peak_mips)
+                            sysblk.ic_history_peak_mips = sysblk.ic_history_current_mips;
+
+                    //check peak SIOs value
+                    sysblk.ic_history_current_sios = (double)ic_sios_interval_cnt / ((double) ic_interval_time / 1000000.0 ); // (convert to SIOs per second)
+                    if ( sysblk.ic_history_current_sios > sysblk.ic_history_peak_sios)
+                            sysblk.ic_history_peak_sios = sysblk.ic_history_current_sios;
+
+                }
+
+                /* do not calculate averages until we have sufficient history */
+                if ( !sysblk.ic_history_empty || (sysblk.ic_history_empty && sysblk.ic_history_next > sysblk.ic_history_avg_over ) )
+                {
+
+                    // logmsg(">>>> History IC: next: %d, avg_over: %d , avg_over idx: %d; prior idx: %d\n",
+                    //     sysblk.ic_history_next, sysblk.ic_history_avg_over,
+                    //     (sysblk.ic_history_next) < sysblk.ic_history_avg_over ? IC_HISTORY_SIZE + ( (sysblk.ic_history_next) - sysblk.ic_history_avg_over ) : ( (sysblk.ic_history_next) - sysblk.ic_history_avg_over ),
+                    //     (sysblk.ic_history_next) == 0 ? IC_HISTORY_SIZE -1 : (sysblk.ic_history_next) - 1
+                    // );
+
+                    //average counts and time
+                    ic_inst_avg_cnt  =  PRIOR_IC_HISTORY( sysblk.ic_history_next ).instcount - AVG_OVER_IC_HISTORY( sysblk.ic_history_next ).instcount;
+                    ic_sios_avg_cnt  =  PRIOR_IC_HISTORY( sysblk.ic_history_next ).sioscount - AVG_OVER_IC_HISTORY( sysblk.ic_history_next ).sioscount;
+                    ic_avg_time      =  PRIOR_IC_HISTORY( sysblk.ic_history_next ).time      - AVG_OVER_IC_HISTORY( sysblk.ic_history_next ).time;
+
+                    //save avg time for mips cmd
+                    sysblk.ic_history_avg_time = ic_avg_time;
+
+                    //check peak values
+                    sysblk.ic_history_current_avg_mips = (double) ic_inst_avg_cnt / (double) ic_avg_time;
+                    if (sysblk.ic_history_current_avg_mips > sysblk.ic_history_peak_avg_mips)
+                            sysblk.ic_history_peak_avg_mips = sysblk.ic_history_current_avg_mips;
+
+                    sysblk.ic_history_current_avg_sios = (double) ic_sios_avg_cnt / ( (double) ic_avg_time / 1000000.0 ); // (convert to SIOs per second)
+                    if (sysblk.ic_history_current_avg_sios > sysblk.ic_history_peak_avg_sios)
+                            sysblk.ic_history_peak_avg_sios = sysblk.ic_history_current_avg_sios;
+
+                    // logmsg(">>>> History IC: Mips Peak: %6.2f Avg: %6.2f; Interval IC: %9lu, time: %8lu, Mips: %6.2f; Avg IC: %11lu, time: %8lu, mips: %6.2f \n",
+                    //     sysblk.ic_history_peak_mips, sysblk.ic_history_peak_avg_mips,
+                    //     ic_inst_interval_cnt, ic_interval_time, sysblk.ic_history_current_mips,
+                    //     ic_inst_avg_cnt, ic_avg_time, sysblk.ic_history_current_avg_mips);
+
+                    // logmsg(">>>> History IC: SIOS Peak: %6.2f Avg: %6.2f; Interval SIOS: %7lu, time: %8lu, SIOS: %6.2f; Avg SIOS %10lu, time: %8lu, SIOS: %6.2f \n",
+                    //     sysblk.ic_history_peak_sios, sysblk.ic_history_peak_avg_sios,
+                    //     ic_sios_interval_cnt, ic_interval_time, sysblk.ic_history_current_sios,
+                    //     ic_sios_avg_cnt, ic_avg_time, sysblk.ic_history_current_avg_sios);
+                }
+            }
+        }
+        RELEASE_IC_HISTORY_LOCK( );
+        USLEEP( sysblk.ic_history_interval );
+
+    } // end while !shutdown
+
+    // cleanup afer ourselves
+    if( sysblk.pic_sio_history )
+    {
+        free( sysblk.pic_sio_history );
+        sysblk.pic_sio_history = NULL;
+    }
+
+    LOG_THREAD_END( IC_HISTORY_THREAD_NAME );
+
+    // clear tid as we're done
+    sysblk.ic_history_enabled = false;
+    sysblk.ic_history_tid = 0;
+    return NULL;
+}

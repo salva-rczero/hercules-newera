@@ -39,8 +39,13 @@ int setresgid(gid_t rgid, gid_t egid, gid_t sgid);
 #endif
 
 /* Global data areas in module hsys.c */
-HSYS_DLL_IMPORT SYSBLK   sysblk;        /* System control block      */
-HSYS_DLL_IMPORT int      extgui;        /* true = extgui active      */
+HSYS_DLL_IMPORT SYSBLK   sysblk;     /* System control block         */
+HSYS_DLL_IMPORT int      extgui;     /* true = extgui active         */
+
+#ifdef HG_GH_DEBUG
+HSYS_DLL_IMPORT FILE*    H_to_G;    /* herc --> GUI stream debugging */
+HSYS_DLL_IMPORT FILE*    H_fr_G;    /* herc <-- GUI stream debugging */
+#endif
 
 /* Functions in module bldcfg.c */
 int build_config (const char *fname);
@@ -253,6 +258,7 @@ IMPL_DLL_IMPORT COMMANDHANDLER getCommandHandler(void);
 void* timer_thread( void* argp );
 #if defined( _FEATURE_073_TRANSACT_EXEC_FACILITY )
 void* rubato_thread( void* argp );
+void* ic_history_thread( void* arg );
 #endif
 
 /* Functions in module clock.c */
@@ -438,6 +444,10 @@ GOP_DLL_IMPORT int   getopt      ( int nargc, char * const *nargv, const char *o
 GOP_DLL_IMPORT int   getopt_long ( int nargc, char * const *nargv, const char *options, const struct option *long_options, int *idx );
 
 /* Functions in module channel.c */
+                void display_ccw( bool* did_ccw_trace, const DEVBLK* dev,
+                                  const BYTE ccw[], const U32 addr,
+                                  U32 count, const U8 flags,
+                                  const char* file, int line, const char* func );
                 void shared_iowait (DEVBLK *dev);
 CHAN_DLL_IMPORT int  device_attention (DEVBLK *dev, BYTE unitstat);
 CHAN_DLL_IMPORT int  ARCH_DEP(device_attention) (DEVBLK *dev, BYTE unitstat);
@@ -531,16 +541,11 @@ void z900_invalidate_tlbe( REGS* regs, BYTE* main );
 
 RADR apply_host_prefixing( REGS* regs, RADR raddr );
 
-#undef ATTRIBUTE_NORETURN
-#if defined(__GNUC__) && __GNUC__ >= 4
-    #define ATTRIBUTE_NORETURN __attribute__ ((__noreturn__))
-#else
-    #define ATTRIBUTE_NORETURN
-#endif
-
-CPU_DLL_IMPORT void (ATTR_REGPARM(2) s370_program_interrupt)( REGS* regs, int code ) ATTRIBUTE_NORETURN;
-CPU_DLL_IMPORT void (ATTR_REGPARM(2) s390_program_interrupt)( REGS* regs, int code ) ATTRIBUTE_NORETURN;
-CPU_DLL_IMPORT void (ATTR_REGPARM(2) z900_program_interrupt)( REGS* regs, int code ) ATTRIBUTE_NORETURN;
+#undef CPU_INTERRUPT_IMPORT
+#define CPU_INTERRUPT_IMPORT ATTR_NORETURN CPU_DLL_IMPORT
+CPU_INTERRUPT_IMPORT void (ATTR_REGPARM(2) s370_program_interrupt)( REGS* regs, int code );
+CPU_INTERRUPT_IMPORT void (ATTR_REGPARM(2) s390_program_interrupt)( REGS* regs, int code );
+CPU_INTERRUPT_IMPORT void (ATTR_REGPARM(2) z900_program_interrupt)( REGS* regs, int code );
 
 void s370_display_inst( REGS* iregs, BYTE* inst );
 void s390_display_inst( REGS* iregs, BYTE* inst );

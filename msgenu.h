@@ -36,7 +36,7 @@ HHCnnnnns message-text...
   S   Severe error. Hercules cannot continue.
   E   Error. Hercules continues.
   W   Warning message.
-  I   Informatonal message.
+  I   Informational message.
   A   Action. Hercules needs input.
   D   Debugging message.
 
@@ -185,7 +185,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 /*                                                                   */
 /* Then simply issue your message using the WRMSG macro specifying   */
 /* the message number for the first message. The format should be    */
-/* defined with as many "%s" as you have mesages. This will prefix   */
+/* defined with as many "%s" as you have messages. This will prefix  */
 /* the first message with the desired message number and terminate   */
 /* the last message with a newline, and then write the entire group  */
 /* in one fell swoop.                                                */
@@ -215,7 +215,12 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define MSGBUF( _buf, ... )     snprintf(_buf, sizeof(_buf),      ## __VA_ARGS__ )
 #define MSG( id, sev, ... )     #id "%s " id "\n", sev,           ## __VA_ARGS__
 #define MSG_C( id, sev, ... )   #id "%s " id "",   sev,           ## __VA_ARGS__
-#define EXTGUIMSG( ... )        do { if (extgui) fprintf( stderr, ## __VA_ARGS__ ); } while (0)
+
+#if defined( _MSVC_ ) && !defined(__clang__) && (!defined( _MSVC_TRADITIONAL ) || _MSVC_TRADITIONAL) // MS Windows
+  #define EXTGUIMSG( ... )      send2gui(                         ## __VA_ARGS__ )
+#else // fucking linux
+  #define EXTGUIMSG( ... )      send2gui(                            __VA_ARGS__ )
+#endif
 
 /*-------------------------------------------------------------------*/
 /*                   MLVL(DEBUG) message prefix                      */
@@ -237,7 +242,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00005 "The configuration has been placed into a system check-stop state because of an incompatible service call"
 #define HHC00006 "SCLP console interface %s"
 #define HHC00007 "Previous message from function '%s' at %s(%d)"
-//efine HHC00008 (available)
+#define HHC00008 "'%s' input for console %1d:%04X discarded, ignored by the guest: \"%s\""
 #define HHC00009 "RRR...RING...GGG!\a"
 #define HHC00010 "Enter '%s' input for console %1d:%04X"
 #define HHC00011 "Function %s failed; cache %d size %d: [%02d] %s"
@@ -245,7 +250,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00013 "'%s' input entered for console %1d:%04X: \"%s\""
 #define HHC00014 "select: %s"
 #define HHC00015 "keyboard read: %s"
-//efine HHC00016 (available)
+#define HHC00016 "'%s' input for console %1d:%04X discarded, %d lines not yet read: \"%s\""
 #define HHC00017 "Crash dumps NOT enabled"
 #define HHC00018 "Hercules is %srunning in elevated mode"
 #define HHC00019 "Hercules IS running in test mode"
@@ -381,8 +386,8 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00227 "%1d:%04X Tape file %s, type %s: %s tape volume %s being auto loaded"
 #define HHC00228 "Tape autoloader: file request fn %s"
 #define HHC00229 "Tape autoloader: adding %s value %s"
-//efine HHC00230 (available)
-//efine HHC00231 (available)
+#define HHC00230 "Tape file %s not found"
+#define HHC00231 "Incorrect number of arguments"
 //efine HHC00232 (available)
 //efine HHC00233 (available)
 //efine HHC00234 (available)
@@ -418,7 +423,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00317 "%1d:%04X CCKD file: device is not a cckd device"
 #define HHC00318 "%1d:%04X CCKD file[%d] %s: error adding shadow file, sf command busy on device"
 #define HHC00319 "%1d:%04X CCKD file[%d] %s: error adding shadow file"
-#define HHC00320 "%1d:%04X CCKD file[%d] %s: shadow file succesfully added"
+#define HHC00320 "%1d:%04X CCKD file[%d] %s: shadow file successfully added"
 #define HHC00321 "%1d:%04X CCKD file: merging shadow files..."
 #define HHC00322 "%1d:%04X CCKD file[%d] %s: error merging shadow file, sf command busy on device"
 #define HHC00323 "%1d:%04X CCKD file[%d] %s: cannot remove base file"
@@ -492,8 +497,8 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00391 "Starting CCKD Dasd Hardener pass..."
 #define HHC00392 "CCKD Dasd Hardener pass complete."
 #define HHC00393 "Thread '%s': sleeping for %d seconds at %s..."
-//efine HHC00394 (available)
-//efine HHC00395 (available)
+#define HHC00394 "Waiting %d seconds to start next CCKD garbage collection cycle..."
+#define HHC00395 "Hardening CCKD%s dasd %1d:%04X"
 #define HHC00396 "%1d:%04X %s" // (cckd_trace)
 //efine HHC00397 (available)
 #define HHC00398 "%s" // (trace table)
@@ -514,7 +519,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00411 "%1d:%04X %s file %s: ckd header inconsistent with file size"
 #define HHC00412 "%1d:%04X %s file %s: ckd header high cylinder incorrect"
 #define HHC00413 "%1d:%04X %s file %s: maximum CKD files exceeded: %d"
-#define HHC00414 "%1d:%04X %s file %s: model %s cyls %d heads %d tracks %d trklen %d"
+#define HHC00414 "%1d:%04X %s file %s: model %s cu %s cyls %d heads %d tracks %d trklen %d"
 #define HHC00415 "%1d:%04X CKD file %s: device type %4.4X not found in dasd table"
 #define HHC00416 "%1d:%04X %s file %s: control unit %s not found in dasd table"
 #define HHC00417 "%1d:%04X CKD file %s: cache hits %d, misses %d, waits %d"
@@ -571,14 +576,17 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00467 "Maximum %s supported is %u"
 #define HHC00468 "For larger capacity DASD volumes, use %s"
 #define HHC00469 "%1d:%04X %s file %s: shadow files not supported for %s dasd"
-#define HHC00470 "%1d:%04X %s file %s: model %s cyls %d heads %d tracks %d trklen %d"
+#define HHC00470 "%1d:%04X %s file %s: model %s cu %s cyls %d heads %d tracks %d trklen %d"
 //efine HHC00471 (available)
 #define HHC00472 "%1d:%04X CKD64 file %s: creating %4.4X volume %s: %u cyls, %u trks/cyl, %u bytes/track"
-//efine HHC00473 (available)
+#define HHC00473 "%1d:%04X %s file %s: cyls=%d does not match the %d cylinders of the image"
 //efine HHC00474 (available)
 #define HHC00475 "This might take a while... Please wait..."
 #define HHC00476 "%1d:%04X %s file %s: opened r/o%s"
-//efine HHC00477 - HHC00499 (available)
+#define HHC00477 "%1d:%04X %s file %s: %s not supported on a block device"
+#define HHC00478 "%1d:%04X %s file %s: block device requires the cyls= parameter"
+#define HHC00479 "%1d:%04X %s file %s: block device size %"PRIu64" is less than the %"PRIu64" bytes needed for %d cylinders"
+//efine HHC00480 - HHC00499 (available)
 
 // reserve 005xx for fba dasd device related messages
 #define HHC00500 "%1d:%04X FBA file: name missing or invalid filename length"
@@ -820,7 +828,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC00916 "%1d:%04X %s: Option %s value %s invalid"
 #define HHC00917 "%1d:%04X %s: Required parameter '%s' missing"
 #define HHC00918 "%1d:%04X %s: Option %s unknown or specified incorrectly"
-//efine HHC00919 (available)
+#define HHC00919 "%1d:%04X %s: Option %s is not supported on this platform"
 #define HHC00920 "%1d:%04X CTC: lcs device %04X not in configuration"
 #define HHC00921 "CTC: lcs device port %2.2X: %s Multicast assist enabled"
 #define HHC00922 "%1d:%04X CTC: lcs command packet received"
@@ -1161,7 +1169,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC01463 "%1d:%04X device initialization failed"
 #define HHC01464 "%1d:%04X %s does not exist"
 #define HHC01465 "%1d:%04X %s detached"
-#define HHC01466 "Unspecified error occured while parsing Logical Channel Subsystem Identification"
+#define HHC01466 "Unspecified error occurred while parsing Logical Channel Subsystem Identification"
 #define HHC01467 "No more than 1 Logical Channel Subsystem Identification may be specified"
 #define HHC01468 "Non-numeric Logical Channel Subsystem Identification %s"
 #define HHC01469 "Logical Channel Subsystem Identification %d exceeds maximum of %d"
@@ -1347,7 +1355,14 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC01952 "%1d:%04X:Diagnose X\'0A4\':%s blk=%8.8X adr=%8.8X len=%8.8X"
 #define HHC01953 "DIAG8 access to shell disallowed by SHCMDOPT setting"
 #define HHC01954 "Hercules-specific DIAG instructions support not included in engine build"
-//efine HHC01955 - HHC01999 (available)
+#define HHC01955 "HMC Watchdog Timer: %s: %d"
+#define HHC01956 "HMC Watchdog Timer: Error in function %s: %s"
+#define HHC01957 "HMC Watchdog Timer: Can not %s timer. Timer state is: %s"
+#define HHC01958 "HMC Watchdog Timer: %s: %s"
+#define HHC01959 "HMC Watchdog Timer: %s"
+#define HHC01960 "Diagnose 0x308 Subcode %d: Invalid IPL parameter block: version=%d, hdr.len=%u, ccw.len=%u"
+#define HHC01961 "Diagnose 0x308 Subcode %d: %s"
+//efine HHC01962 - HHC01999 (available)
 
 // reserve 020xx for sr.c
 #define HHC02000 "SR: too many arguments"
@@ -1383,11 +1398,11 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC02104 "Logger: log switched to %s"
 #define HHC02105 "Logger: log to %s"
 #define HHC02106 "Logger: log switched off"
-//efine HHC02107 - HHC02196 (available)
+//efine HHC02107 - HHC02195 (available)
+#define HHC02196 "                    %-80s"  // (HHC02199 part 2 for VERY long symbols)
 #define HHC02197 "Symbol name %s is reserved"
-// Note HHC02198  is actually in config.c
-#define HHC02198 "Device %04X type %04X subchannel %d:%04X attached"
-#define HHC02199 "Symbol %-12s %s"
+#define HHC02198 "Device %04X type %04X subchannel %d:%04X attached" // (is actually in config.c)
+#define HHC02199 "Symbol %-12s %-80s"
 
 // reserve 022xx - 023xx for command processing
 #define HHC02200 "%1d:%04X device not found"
@@ -1408,7 +1423,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC02215 "Command quiet ignored: external GUI active"
 #define HHC02216 "Empty list"
 #define HHC02217 "%c%s"
-#define HHC02218 "Logic error"
+#define HHC02218 "** UNEXPECTED! ** file \"%s\", line %d, function \"%s\""
 #define HHC02219 "Error in function %s: %s"
 #define HHC02220 "Entry deleted%s"
 #define HHC02221 "Entry not found"
@@ -1468,7 +1483,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC02275 "SCSI auto-mount: %s"
 #define HHC02276 "Floating point control register: %08"PRIX32
 #define HHC02277 "Prefix register: %s"
-#define HHC02278 "Program status word: %s"
+#define HHC02278 "Processor %s%02X PSW: %s"
 #define HHC02279 "%s" // devlist command
 #define HHC02280 "%s" // qd command
 #define HHC02281 "%s" // pgmtrace_cmd
@@ -1485,7 +1500,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC02292 "%s" // icount_cmd
 #define HHC02293 "%s" // history.c: command history
 #define HHC02294 "%s" // cachestats_cmd
-//efine HHC02295 (available)
+#define HHC02295 "%s" // mips command
 //efine HHC02296 (available)
 //efine HHC02297 (available)
 #define HHC02298 "%1d:%04X drive is empty"
@@ -1503,7 +1518,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC02310 "Panel command %s is not supported in this build; see option %s"
 #define HHC02311 "%s completed"
 #define HHC02312 "Empty list"
-//efine HHC02313 (available)
+#define HHC02313 "State: %s" // 'psw_cmd' state: enabled wait, instruction step, running normal,  etc.
 #define HHC02314 "No scripts currently running"
 #define HHC02315 "Script id:%d, tid:"TIDPAT", level:%d, name:%s"
 #define HHC02316 "Script %s not found"
@@ -1596,7 +1611,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
        "HHC02405I       flags          indicates how to format selected members:\n" \
        "HHC02405I\n"                                                                \
        "HHC02405I                         'c'    as 72 or 80 column card images\n"  \
-       "HHC02405I                         's'    indicates 'c' shoud be 80 cols\n"  \
+       "HHC02405I                         's'    indicates 'c' should be 80 cols\n" \
        "HHC02405I                         'a'    as plain unformatted ASCII\n"      \
        "HHC02405I                         '?'    member CCCCHHR/size info only\n"   \
        "HHC02405I\n"                                                                \
@@ -1623,7 +1638,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
        "HHC02410I options:\n" \
        "HHC02410I   -r     replace existing output file\n" \
        "HHC02410I   -q     suppress progress messages%s"
-#define HHC02411 "Usage: %s [-f] [-level] [-ro] file1 [file2 ...]\n" \
+#define HHC02411 "Usage: %s [-f] [-ro] [-n] file1 [file2 ...]\n" \
        "HHC02410I   file    name of DASD image file\n" \
        "HHC02411I options:\n" \
        "HHC02411I   -f      force check even if OPENED bit is on\n" \
@@ -1641,7 +1656,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC02417 "Invalid track header at offset 0x%16.16"PRIX64
 #define HHC02418 "Expected CCHH %04X%04X, found CCHH %04X%04X"
 #define HHC02419 "Invalid record header (rc %d) at offset %04X in trk at CCHH %04X%04X at offset 0x%16.16"PRIX64" in file %s"
-#define HHC02420 "%u cylinders succesfully written to file %s"
+#define HHC02420 "%u cylinders successfully written to file %s"
 #define HHC02421 "Cylinder count %u is outside range %u-%u"
 #define HHC02422 "Converting %04X volume %s: %u cyls, %u trks/cyl, %u bytes/trk"
 #define HHC02423 "DASD operation completed"
@@ -2265,7 +2280,10 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC02915 "%s COMM: Connection received"
 #define HHC02916 "%s COMM: No acceptable terminal types"
 #define HHC02917 "COMM: Switching from %s polling"
-//efine HHC02918 - HHC02949 (available)
+#define HHC02918 "%s COMM: WebSocket handshake failed: %s"
+#define HHC02919 "%s COMM: WebSocket handshake complete"
+#define HHC02920 "%s COMM: WebSocket protocol error; closing connection"
+//efine HHC02921 - HHC02949 (available)
 
 // convto64
 #define HHC02950 "Usage: %s [-r] [-c] [-q] [-v] infile outfile"             "\n" \
@@ -2396,6 +2414,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
        "HHC03200I\n"                                                             \
        "HHC03200I        [-i|--info]\n"                                          \
        "HHC03200I        [-c|--cpu hh[[-hh][,hh]]\n"                             \
+       "HHC03200I        [-x|--xcpus]\n"                                         \
        "HHC03200I        [-r|--traceopt TRADITIONAL|REGSFIRST|NOREGS]\n"         \
        "HHC03200I        [-n|--count nnnnnn[[-nnnnnn]|[.nnn]]\n"                 \
        "HHC03200I        [-e|--msg nnnnn[,nnnnn]\n"                              \
@@ -2409,6 +2428,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
        "HHC03200I\n"                                                             \
        "HHC03200I   -i   Print only TFSYS header information then exit\n"        \
        "HHC03200I   -c   Print only specified CPU(s)\n"                          \
+       "HHC03200I   -x   Print no CPUs (i.e. ignore instruction trace events)\n" \
        "HHC03200I   -r   Print registers trace option\n"                         \
        "HHC03200I   -n   Print only records nnnnnn to nnnnnn (by count)\n"       \
        "HHC03200I   -e   Print only messages with specified message number\n"    \
@@ -2433,7 +2453,7 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC03208 "Format-%c trace file created by: %s"
 #define HHC03209 "Trace %s: %s"
 #define HHC03210 "Incompatible MAX_CPU_ENGS"
-#define HHC03211 "Trace count: instruction=%s records, device=%s records"
+#define HHC03211 "Trace count: instruction records=%s, device records=%s"
 #define HHC03212 "File does not start with TFSYS record; aborting"
 #define HHC03213 "Unsupported Trace File format: %%TF%c"
 #define HHC03214 "Unsupported Trace File record: msgnum %"PRIu16
@@ -2531,12 +2551,10 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 #define HHC03995 "%1d:%04X %s: %s:\n%s"
 #define HHC03996 "%1d:%04X %s: %s: %s"
 #define HHC03997 "%1d:%04X %s: %s: %susing %s %s"
-#define HHC03998 "%1d:%04X %s: %s inconsistent with %s"
+#define HHC03998 "%1d:%04X %s: %s \"%s\" inconsistent with %s \"%s\""
 //efine HHC03999 (available)
 
-// reserve 040xx for tcpnje related messages
-#define HHC04000 "Error in function %s: %s"
-//efine HHC040xx - HHC04099 (available)
+// range 04000 - 04099 available
 
 // reserve 041xx for windows specific component messages (w32xxxx.c)
 #define HHC04100 "%s version %s initiated"
@@ -2604,7 +2622,22 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 
 //efine HHC05087 - HHC05099 (available)
 
-// range 05100 - 05199 available
+#define HHC05100 "UTUN_CONTROL_NAME too long"
+#define HHC05101 "socket(SYSPROTO_CONTROL) error: %s"
+#define HHC05102 "ioctl(CTLIOCGINFO) error: %s"
+#define HHC05103 "connect(AF_SYS_CONTROL) error: %s"
+#define HHC05104 "malloc() failed in send_fd"
+#define HHC05105 "sendmsg() failed in send_fd: %s"
+#define HHC05106 "open_utun() failed in hercifc"
+#define HHC05107 "%s created"
+#define HHC05108 "Point-to-Point net device %s: Invalid guest IPv4 address %s"
+#define HHC05109 "Point-to-Point net device %s: Invalid destination IPv4 address %s"
+#define HHC05110 "Point-to-Point net device %s: Invalid host IPv6 address %s"
+#define HHC05112 "Point-to-Point net device %s: guest IPv6 address %s is the same as the host's; not used"
+#define HHC05113 "%1d:%04X %s: Option proxy: macOS cannot publish the guest's IPv6 addresses on %s; IPv4 only"
+#define HHC05114 "%1d:%04X %s: Option proxy: net.ipv6.conf.%s.proxy_ndp is 0; the guest's IPv6 addresses are not answered for until it is 1"
+
+// range 05110 - 05199 available
 // range 05200 - 05299 available
 // range 05300 - 05399 available
 // range 05400 - 05499 available
@@ -2736,7 +2769,12 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 // range 17900 - 17999 available
 
 // range 18000 - 18999 available
-// range 19000 - 19999 available
+
+// reserve 19000 - 19199 for tcpnje related messages.
+// tcpnje.c, primarily uses logmsg and DBGMSG to output messages.
+#define HHC19000 "Error in function %s: %s"
+
+// range 19200 - 18999 available
 
 // range 20000 - 29999 available
 // range 30000 - 39999 available
@@ -2873,6 +2911,6 @@ LOGM_DLL_IMPORT int  panel_command_capture( char* cmd, char** resp, bool quiet )
 // range 99000 - 99999 available
 
 #define HHC99998 "FreeBSD: %s %s"   // Dumping all FreeBSD debugging in one spot
-#define HHC99999 "FreeBSD: %s" 	    // Dumping all FreeBSD debugging in one spot
+#define HHC99999 "FreeBSD: %s"      // Dumping all FreeBSD debugging in one spot
 
 #endif // _MSGENU_H_

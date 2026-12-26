@@ -9,6 +9,8 @@ Hercules: Configuration File
 
 <h1>Hercules Version 4: Configuration File</h1>
 
+FISH TEST...
+
 <p>
 This page describes the configuration file for the Hercules S/370,
 ESA/390, and z/Architecture emulator.
@@ -30,6 +32,8 @@ a real System/390.  The configuration file is an ASCII text file.
 <center>
 <table border=1><tr><td>
 <pre><code>
+
+FISH TEST...
 
     ####################################################################
     #                HERCULES EMULATOR CONTROL FILE                    #
@@ -95,12 +99,16 @@ a real System/390.  The configuration file is an ASCII text file.
     <a href="#PANOPT">PANOPT</a>     NAMEONLY RATE=FAST MSGCOLOR=DARK "TITLE=My own private MAINFRAME!"
     <a href="#LOGOPT">LOGOPT</a>     TIMESTAMP NODATESTAMP
 
+FISH TEST...
+
     <a href="#CODEPAGE">CODEPAGE</a>   819/1047
     <a href="#CNSLPORT">CNSLPORT</a>   3270             Listening port for 3270 device connections
+    <a href="#WSCNSLPORT">WSCNSLPORT</a> 6080             Listening port for WebSocket console connections
     <a href="#SYSGPORT">SYSGPORT</a>   3278             Listening port for SYSG device connections
     <a href="#CONKPALV">CONKPALV</a>   (3,1,10)
     <a href="#LEGACYSENSEID">LEGACYSENSEID</a>   OFF
 
+    <a href="#SYNCSPIN">SYNCSPIN</a>   500
     <a href="#TIMERINT">TIMERINT</a>   DEFAULT
     <a href="#TODDRAG">TODDRAG</a>    1.0
     <a href="#DEVTMAX">DEVTMAX</a>    8
@@ -122,6 +130,9 @@ a real System/390.  The configuration file is an ASCII text file.
     <a href="#IGNORE">IGNORE</a>     INCLUDE_ERRORS
     <a href="#INCLUDE">INCLUDE</a>    optdevs.cfg
 
+    <a href="#HMCWDT">HMCWDT</a>  cmdsep ;
+    <a href="#HMCWDT">HMCWDT</a>  cmds   "* some command; *another command"
+    <a href="#HMCWDT">HMCWDT</a>  enable
 
     #------------------------------------------------------------------
     #                     <a href="#device_stmts">DEVICE STATEMENTS</a>
@@ -144,7 +155,7 @@ a real System/390.  The configuration file is an ASCII text file.
 
     0000      <a href="#SYSG">SYSG</a>    SYSGCONS
 
-    0100      <a href="#ckddasd">3390</a>    disks/linux.dsk  <a href="#shadow">sf=shadows/linux_*.dsk</a>  <a href="#ckdser">ser=000000000001</a>  <a href="#cu">cu=3990-6</a>
+    0100      <a href="#ckddasd">3390</a>    disks/linux.dsk  <a href="#shadow">sf=shadows/linux_*.dsk</a>  <a href="#ckdser">ser=000000000001</a>  <a href="#cu">cu=2107</a>
 
     0120      <a href="#3380">3380</a>    <a href="#ENHSYMINC">${DASD_PATH=dasd/}</a>mvsv5r.120
     0121      <a href="#3380">3380</a>    <a href="#ENHSYMINC">${DASD_PATH=dasd/}</a>mvsv5d.121
@@ -320,7 +331,11 @@ a real System/390.  The configuration file is an ASCII text file.
     absolute directory paths before being saved.
     <p>
     Refer to the description of the virtual tape device
-    '<a href="#noautomount">noautomount</a>' option for more information.
+    '<a href="#noautomount">noautomount</a>' option as well as the
+    <a href="https://github.com/sdl-hercules-390/hyperion/blob/master/readme/README.TAPE.md#AUTOMOUNT-support">"AUTOMOUNT support"</a>
+    section of our
+    <a href="https://github.com/sdl-hercules-390/hyperion/blob/master/readme/README.TAPE.md">README.TAPE</a>
+    document for more information.
     <p>
 
 <a name="CCKD"></a>
@@ -975,6 +990,102 @@ a real System/390.  The configuration file is an ASCII text file.
     from your configuration file.
     <p>
 
+<a name="HMCWDT"></a>
+<dt><code>HMCWDT &nbsp;[cmds "..."] &#124; [cmdsep x] &#124; [disable &#124; off] &#124; [enable &#124; on]  &#124; [status] &#124; [debug [on | off]]
+&#124; [$expire [nn]] &#124; [$start [nn]] &#124; [$stop]
+</code>
+<dd>
+    <p>Specify the configuration for the Hardware Management Console Watchdog Timer. See README.HMCWDT.md for more information.
+    </p>
+    <dl> <!-- begin WDT options -->
+    <dt style="float:left;clear: left; margin-right: 10px">
+        <code>cmds "..."&nbsp;&nbsp;&nbsp;</code></dt>
+        <dd>Specify the Hercules configuration commands to be executed
+                     when the watchdog timer expires.
+                     If spaces are included in the commands, double quotes are required.
+                     The maximum size of the command line is 240 characters.
+            </p>
+            <p>
+                     Multiple commands can be specified if a command line separator is
+                     defined using the 'hmcwdt cmdsep' command.
+            </p>
+            <p>
+                     The default is null; no commands are defined. Therefore, two hmc`wdt
+                     configuration statements are required to enable the watchdog timer:
+            </p>
+            <p>
+                     hmcwdt cmd "..."<br>
+                     hmcwdt enable
+            </p>
+            <p>
+                     One additional command, 'pause xx', can be included for delay between
+                     commands. The pause value is seconds to delay. 'pause' can not
+                     be the last command.
+            </p>
+            <p></p>
+        </dd>
+     <dt style="float:left;clear: left; margin-right: 10px">
+       <code>cmdsep x  &nbsp; &nbsp;&nbsp;</code></dt>
+        <dd style="margin-left: 25px;">
+            Specify the separator between commands defined by 'hmcwdt cmds'.
+            <p></p>
+        </dd>
+     <dt style="float:left;clear: left; margin-right: 10px">
+        <code>cmdsep off &nbsp;&nbsp;</code></dt>
+        <dd  style="margin-left: 18px;">
+             Reset the separator to none.
+            <p></p>
+        </dd>
+     <dt style="float:left;clear: left; margin-right: 10px">
+        <code>disable | off</code></dt>
+        <dd> The watchdog timer will be disabled if the current timer state is
+                     'enabled - inactive'.
+            <p></p>
+        </dd>
+     <dt style="float:left;clear: left; margin-right: 10px">
+        <code>enable | on &nbsp;</code></dt>
+        <dd> The watchdog timer will be enabled if the current timer state is
+                     'disabled' AND watchdog commands have been defined.
+            <p></p>
+        </dd>
+     <dt style="float:left;clear: left; margin-right: 10px">
+        <code>status &nbsp; &nbsp;&nbsp;&nbsp;&nbsp;</code></dt>
+        <dd> Display the current Watchdog Timer status. This is the default action.
+            <p></p>
+        </dd>
+     <dt style="float:left;clear: left; margin-right: 5px">
+        <code>debug on | off</code></dt>
+        <dd> Turn debugging on or off for the watchdog timer.
+             When debugging is on, the watchdog timer will display additional
+             information about its state and actions taken when the timer expires.
+             Debugging is off by default.
+            <p></p>
+        </dd>
+
+     <p> The following commands are used to test the watchdog timer 'cmds "..."' commands:</p>
+
+     <dt style="float:left;clear: left; margin-right: 0px">
+        <code>$expire [nn] &nbsp;</code></dt>
+        <dd> If the watchdog timer state is 'enabled-active', temporarily set the timer
+             to expired and reset the timer
+             with a 'nn' second timeout. 'nn' must be greater than 14. The default timeout is 30 seconds if 'nn' is not specified.
+            <p></p>
+        </dd>
+     <dt style="float:left;clear: left; margin-right: 10px">
+        <code>$start [nn] &nbsp;</code></dt>
+        <dd> If the watchdog timer state is 'enabled-inactive', start the watchdog timer
+             with a 'nn' second timeout. 'nn' must be greater than 14. The default timeout is 30 seconds if 'nn' is not specified.
+            <p></p>
+        </dd>
+     <dt style="float:left;clear: left; margin-right: 10px">
+        <code>$stop &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</code></dt>
+        <dd> If the watchdog timer state is 'enabled-active', stop the watchdog timer.
+            <p></p>
+        </dd>
+    </dl> <!-- end WDT options -->
+            <p></p>
+</dd>
+
 <a name="HTTPPORT"></a>
 <dt><code>HTTP &nbsp; PORT &nbsp; <em>nnnn</em> [[NOAUTH] &#124; [AUTH <em>userid password</em>]]</code>
 <dd><p>
@@ -983,7 +1094,7 @@ a real System/390.  The configuration file is an ASCII text file.
     or within the range 1024 - 65535 inclusive. The server is not started until a subsequent
     <code><a href="#HTTPSTRT">HTTP START</a></code> statement is found.
     <p>
-    <tt>AUTH</tt> indictates that a userid and password are required to access
+    <tt>AUTH</tt> indicates that a userid and password are required to access
     the HTTP server, whereas <tt>NOAUTH</tt> indicates that a userid and password
     are not required. The userid and password may be any valid string.
     <p>
@@ -1472,7 +1583,7 @@ a real System/390.  The configuration file is an ASCII text file.
     <p>
     <b>Note:</b> neither the <code>MSGCOLOR=</code> nor the <code>TITLE=</code> option
     has any effect when Hercules is run under the control of an external GUI since
-    since Hercules's console window is hidden in favor of using the external GUI's
+    Hercules's console window is hidden in favor of using the external GUI's
     window instead (and the GUI is in control of its own colors). The <code>RATE=</code>
     option however, controls how often the external GUI will refresh its own window
     and other user-interface controls. Similarly, the <code>FULLPATH</code> and
@@ -1569,7 +1680,7 @@ a real System/390.  The configuration file is an ASCII text file.
     <p>
 
     If the optional <code>NODIAG8</code> option is specified, then only the
-    programmatic execution of commands via the the Diagnose 8 interface are disabled,
+    programmatic execution of commands via the Diagnose 8 interface are disabled,
     but shell and <a href="rexx.html">Rexx commands</a> entered directly via the
     Hercules command line still work. This includes commands entered via the
     <a href="#HTTPROOT">HTTP server facility</a> as well as commands issued by
@@ -1636,6 +1747,18 @@ a real System/390.  The configuration file is an ASCII text file.
     Note that the SYSGPORT statement will be ignored and no listening port
     will be opened unless your configuration has a <a href="#device_types_table">
     SYSG device</a> defined.
+    <p>
+
+<a name="SYNCSPIN"></a>
+<dt><code>SYNCSPIN &nbsp; <em>nnnn</em></code>
+<dd><p>
+    Instructions such as IPTE, IDTE and SSKE must wait until every other CPU
+    has stopped accessing storage. <em>nnnn</em>, from 0 to 100000, specifies
+    how many times to check for that before going to sleep, which takes much
+    longer.
+    <p>
+    The default is 500. 0 means always sleep. Large values waste host
+    CPU time when there are more emulated CPUs than host CPUs.
     <p>
 
 <a name="TIMERINT"></a>
@@ -1720,6 +1843,39 @@ a real System/390.  The configuration file is an ASCII text file.
     For timezones east of Greenwich, specify a positive value
     (example: <code>+0100</code> for Central European Time,
     <code>+0930</code> for South Australian Time).
+    <p>
+
+<a name="WSCNSLPORT"></a>
+<dt><code>WSCNSLPORT &nbsp; <i><u>6080</u></i> &nbsp;<i>-or-</i> &nbsp;<i>nnnn</i> &nbsp;<i>-or-</i> &nbsp;<i>host:port</i> &nbsp;<i>-or-</i> &nbsp;<code>NO</code></code>
+<dd><p>
+    Specifies the port number (in decimal) on which the WebSocket
+    console server should listen for incoming connections from
+    browser-based 3270 clients. If an invalid value is specified
+    Hercules defaults to port number <u>6080</u>.
+    Specifying <code>NO</code> disables the WebSocket console server.
+    <p>
+    The WebSocket console runs alongside the traditional telnet/tn3270
+    console controlled by <a href="#CNSLPORT"><code>CNSLPORT</code></a>;
+    it does <em>not</em> replace it. WebSocket clients use the same
+    3270 device pool, so the same restriction applies: no listening
+    port is opened unless at least one
+    <a href="#device_types_table">3270 device</a> is defined in your
+    configuration.
+    <p>
+    The <code>WSCNSLPORT</code> statement may also be specified as
+    <code>host:port</code>, where <code>host</code> identifies the
+    IP address of the host interface the WebSocket console server
+    should bind to. If not specified the server will accept
+    connections on the port from any host interface.
+    <p>
+    The chosen port must differ from
+    <a href="#CNSLPORT"><code>CNSLPORT</code></a> and
+    <a href="#SYSGPORT"><code>SYSGPORT</code></a>; valid range is
+    <code>0&ndash;65535</code>.
+    <p>
+    See the
+    <a href="../readme/README.WebSocket.md">WebSocket Console How-To</a>
+    for details on configuring and connecting browser-based clients.
     <p>
 
 <a name="XPNDSIZE"></a>
@@ -1882,7 +2038,7 @@ a real System/390.  The configuration file is an ASCII text file.
     defined) symbols separate from the host operating system's environment variable pool,
     whereas the enhanced symbol substitution does not and instead only allows read-only
     access to the host's environment variable pool with no support for modifying an already
-    defined symbol (environment variable) but a nonethless convenient means of defining
+    defined symbol (environment variable) but a nonetheless convenient means of defining
     a default value to be used should the specified host environment variable be currently
     undefined.
     <p>
@@ -2764,7 +2920,7 @@ a real System/390.  The configuration file is an ASCII text file.
     <dd><p>
         Specifies that the file contains variable length lines of
         ASCII characters delimited by LF (line feed) sequences or CRLF
-        (carraige return line feed) sequences at the end of each line.
+        (carriage return line feed) sequences at the end of each line.
         <p>
 
         If neither EBCDIC nor ASCII is specified, then the device handler
@@ -3397,6 +3553,12 @@ a real System/390.  The configuration file is an ASCII text file.
             <code><a href="https://github.com/SDL-Hercules-390/hyperion/blob/master/util/TMOUNT.txt">TMOUNT</a></code>
             for the DOS/VSE operating system is provided in the
             <code>util</code> subdirectory of the distributed source code.
+            <p>
+            Refer to the
+            <a href="https://github.com/sdl-hercules-390/hyperion/blob/master/readme/README.TAPE.md#AUTOMOUNT-support">"AUTOMOUNT support"</a>
+            section of our
+            <a href="https://github.com/sdl-hercules-390/hyperion/blob/master/readme/README.TAPE.md">README.TAPE</a>
+            document for more information.
 
         </dl> <!-- end Additional AWS/HET/FAKE parameters -->
 
@@ -3433,7 +3595,7 @@ a real System/390.  The configuration file is an ASCII text file.
         initrd.debian    FIXED RECSIZE 80</pre>
 
         The filename on each record can be either absolute or relative and must be
-        enclosed within double quotes it it contains any spaces. If relative, the
+        enclosed within double quotes it contains any spaces. If relative, the
         name is appended to the path of the primary OMA (TDF) to create the full
         path filename of the file being referenced.
         <p>
@@ -3735,6 +3897,15 @@ a real System/390.  The configuration file is an ASCII text file.
                     For example, a value of 24 produces a subnet mask of 255.255.255.0.
                     Otherwise the subnet mask must be specify via the
                     <code>netmask</code> parameter.
+                    <p>
+                    In Layer&nbsp;3 mode on Linux (TUN) and macOS (utun) this
+                    address is the host's end of a point-to-point link whose
+                    other end is the first IPv4 address the guest registers.
+                    Each further guest address (another HOME address, a VIPA)
+                    gets a host route into the TUN of its own, removed again
+                    when the guest deletes the address. If the guest deletes the address at
+                    the other end of the link, another of its addresses takes
+                    its place.
 
                     <p>
 
@@ -3750,17 +3921,20 @@ a real System/390.  The configuration file is an ASCII text file.
                     prefix size parameter of the <code>ipaddr</code> option.
                     <p>
 
-                <dt><code>iface &nbsp;<em>device</em></code>
+                <dt><b><code>iface &nbsp;<em>device</em></code></b>
                 <dd><p>
+                    <b><i>Required on Windows</i></b><br>
                     Specifies, on Linux, the name of the host tunnel device to use. On
-                    Windows, this required option identifies your Windows system's actual
-                    network adapter.
+                    Windows, this <b>required option</b> identifies your Windows host
+                    system's actual physical network adapter to be used for Hercules
+                    networking.
+                    <br><br>
                     On Linux, the value should be specified by name (e.g. /dev/net/tun). On
                     Windows, the value should be specified by either IP or MAC address.
                     <p>
                     The default value for this option is the same value specified in your
-                    <a href="#netdev">NETDEV</a> configuration file statement (or the default
-                    value if not specified).
+                    <a href="#netdev">NETDEV</a> configuration file statement (or the
+                    CTCI-WIN default adapter if not specified).
                     <p>
 
                 <dt><code>ipaddr6 &nbsp;<em>address</em></code>
@@ -3775,10 +3949,67 @@ a real System/390.  The configuration file is an ASCII text file.
                     not specified a value of 128 is assumed. The prefix size
                     is used to produce an equivalent subnet mask.
                     <p>
+                    This is the host's end of the link, so it must not be one
+                    of the guest's own addresses: in Layer&nbsp;3 mode on
+                    Linux and macOS a guest address equal to it is refused
+                    with message HHC05112W.
+                    Specifying a <code>/64</code> prefix is recommended:
+                    <ul>
+                    <li>On Linux the prefix size is what makes the kernel
+                        route the guest's prefix into the TUN interface.
+                    <li>On macOS (utun) Hercules assigns the address to the
+                        utun with this prefix size, and routes the whole
+                        prefix into the utun.
+                    </ul>
+                    Either way all the guest's addresses in the prefix can
+                    be reached. In Layer&nbsp;3 mode each guest address
+                    outside the prefix (e.g. a VIPA) gets a host route of
+                    its own into the TUN or utun from Hercules, removed
+                    again when the guest deletes the address. Without a
+                    prefix size every guest address gets a host route.
+                    <p>
+                    Leave the prefix size off when the guest's addresses are
+                    to come from the host LAN's own prefix (together with
+                    <code>proxy</code>, Linux only): with a <code>/64</code>
+                    from the LAN's prefix, the host would route the whole
+                    LAN prefix into the TUN. See
+                    <a href="herctcp.html#ipv6lan">The guest in the host's LAN</a>.
+                    <p>
+                    In Layer&nbsp;3 mode (and not with <code>tap</code>, nor on
+                    Windows) the emulated OSA acts as the guest's IPv6 router,
+                    as a real OSA-Express does neighbor discovery on behalf of
+                    its guest:
+                    <ul>
+                    <li>Neighbor Solicitations from the guest are answered by
+                        Hercules itself, both for address resolution and for
+                        reachability checks. The guest's Duplicate Address
+                        Detection probes are not answered (so they succeed),
+                        unless they are for the host's address or for the
+                        OSA's router address.
+                    <li>Router Solicitations are answered with a Router
+                        Advertisement, and an unsolicited one is sent every 200
+                        seconds once the guest has registered an IPv6 address.
+                        It makes the OSA's link-local address the guest's
+                        default router, and, when a prefix size below 128 is
+                        given, advertises the <code>ipaddr6</code> prefix as
+                        on-link; a <code>/64</code> prefix may also be used by
+                        the guest for stateless address autoconfiguration.
+                    <li>On macOS the guest's neighbor discovery and multicast
+                        listener messages are handled by Hercules only and are
+                        not passed to the utun interface.
+                    </ul>
+                    <p>
+                    The OSA's router address is derived from the guest's MAC
+                    address; specify <code>hwaddr</code> if the guest's default
+                    router address should stay the same across Hercules
+                    restarts.
+                    See <a href="herctcp.html#ipv6">IPv6 with the QETH device</a>
+                    for a complete example.
+                    <p>
 
                 <dt><code>hwaddr &nbsp;<em>MAC</em></code>
                 <dd><p>
-                    Specifies the MAC address to be assigned to your OSA card.
+                    Specifies the cosmetic MAC address to be assigned to your guest's OSA card.
                     <p>
                     If not specified then one will be internally generated
                     in the range 02:00:5E:80:00:00 - 02:00:5E:FF:FF:FF using
@@ -3794,6 +4025,101 @@ a real System/390.  The configuration file is an ASCII text file.
                     It should never, for example, be the same as the host adapter MAC
                     address specified on the <code><em>iface</em></code> parameter.
                     </i>
+                    <p>
+
+                <dt><code>tap</code>
+                <dd><p>
+                    <b><i>Only available on Linux</i></b><br>
+                    Opt-in: carries the Layer-3 OSA traffic over a TAP
+                    (Ethernet) device bridged to the host LAN instead of the
+                    default point-to-point TUN device.
+                    <p>
+                    This is what guests which rely on the OSA ARP-processing
+                    assist (IP assist) need in order to resolve next-hop MAC
+                    addresses.  The most notable case is z/OS, which supports
+                    OSA Layer&nbsp;3 only: a real OSA-Express performs the MAC
+                    addressing and ARP processing on its behalf, while a plain
+                    TUN device has no ARP at all.
+                    <p>
+                    In this mode Hercules emulates the OSA Layer-3 IP assist:
+                    it maintains an IP&nbsp;&rarr;&nbsp;MAC cache, answers ARP
+                    requests for the configured addresses, and sends ARP
+                    requests for next hops it does not yet know, holding the
+                    packet until the address is resolved (up to three ARP
+                    attempts per next hop).  The host TAP device must be
+                    bridged to the LAN segment the guest address belongs to.
+                    <p>
+                    IPv4 is supported; IPv6 frames are discarded in this mode.
+                    When the option is not specified the behaviour is exactly
+                    the historical Layer-3/TUN one.
+                    <p>
+                    IPv4 group traffic is filtered the way an OSA filters it:
+                    the guest only receives the all-hosts address
+                    (<code>224.0.0.1</code>); other multicast and broadcast
+                    frames stay on the segment and are not passed up, since a
+                    Layer-3 guest has no use for them.  ARP frames are consumed
+                    by Hercules and are never delivered to the guest.
+                    <p>
+                    <i>
+                    <b>Note:</b> The <code>ipaddr</code> option (with either a
+                    prefix length or <code>netmask</code>) should be specified:
+                    it defines the address Hercules answers ARP requests for,
+                    and the subnet used to decide whether a destination is
+                    on-link or has to go through <code>gateway</code>.
+                    </i>
+                    <p>
+
+                <dt><code>gateway &nbsp;<em>address</em></code>
+                <dd><p>
+                    <b><i>Only valid together with <code>tap</code></i></b><br>
+                    Specifies the IPv4 address of the default gateway used for
+                    off-subnet destinations.  Packets whose destination is not
+                    part of the subnet defined by <code>ipaddr</code> and
+                    <code>netmask</code> (or the prefix length) are framed to
+                    this address instead of being ARPed for directly.
+                    <p>
+                    Specify the same address as the default route in the
+                    guest's TCP/IP profile.
+                    <p>
+
+                <dt><code>proxy &nbsp;<em>interface</em></code>
+                <dd><p>
+                    <b><i>Only available on Linux and macOS, in Layer&nbsp;3
+                    mode (not with <code>tap</code>)</i></b><br>
+                    Names the host's LAN interface (e.g. <code>eth0</code>,
+                    a bridge such as <code>br0</code>, or <code>en0</code> on
+                    macOS) on which Hercules publishes the guest's addresses,
+                    so that the guest can use addresses from the LAN's own
+                    subnets. The host then answers ARP requests and IPv6
+                    Neighbor Solicitations from other LAN hosts for the
+                    guest's addresses, and routes the traffic into the TUN or
+                    utun.
+                    <p>
+                    Each address is published when the guest registers it and
+                    withdrawn when the guest deletes it, or when the guest or
+                    Hercules stops; the host's own <code>ipaddr</code> and
+                    <code>ipaddr6</code> addresses are not published. It is
+                    the same as entering, for each guest address:
+                    <ul>
+                    <li>on Linux,
+                        <code>ip neigh add proxy <em>address</em> dev <em>interface</em></code>
+                        (IPv4) and
+                        <code>ip -6 neigh add proxy <em>address</em> dev <em>interface</em></code>
+                        (IPv6);
+                    <li>on macOS,
+                        <code>arp -s <em>address</em> <em>MAC-of-interface</em> pub only</code>
+                        (IPv4 only).
+                    </ul>
+                    <p>
+                    The host must forward IPv4 and IPv6 packets. On Linux the
+                    published IPv6 addresses are only answered for with
+                    <code>net.ipv6.conf.<em>interface</em>.proxy_ndp=1</code>;
+                    Hercules warns with message HHC05114W when it is 0.
+                    macOS cannot publish IPv6 addresses that are routed into
+                    a utun, so there the guest's IPv6 addresses need a prefix
+                    of their own that the LAN's router routes to the host
+                    (message HHC05113W). See
+                    <a href="herctcp.html#ipv6lan">The guest in the host's LAN</a>.
                     <p>
 
                 <dt><code>mtu &nbsp;<em>bytes</em></code>
@@ -4245,7 +4571,7 @@ ROUTE  00  172.21.3.32  255.255.255.224
                 <dd><p>
                     where <em>netmask</em> is the netmask to use for the
                     automatically added point-to-point route in standard
-                    dotted internet noitation (e.g. 255.255.255.0)
+                    dotted internet notation (e.g. 255.255.255.0)
                     <p>
 
                 <dt><code>-x <em>name</em></code> &nbsp;&nbsp; or &nbsp; <code>--if <em>name</em></code>
@@ -4380,7 +4706,7 @@ ROUTE  00  172.21.3.32  255.255.255.224
                 <dt><code><em>delay</em></code>
                 <dd>The number of msec ATTN signals will be delayed for in order
                     to circumvent a VM/SP bug causing SIO timeout errors.
-                    Override the default of 0, e.g. with 200 or or some smaller value
+                    Override the default of 0, e.g. with 200 or some smaller value
                     for faster Hercules hosts, but only when needed.
 
                 <p>
@@ -4443,7 +4769,7 @@ ROUTE  00  172.21.3.32  255.255.255.224
             <pre>
     0E40.4 CTCE       1=192.168.1.200        </pre>
             <p>
-            The above is axactly the same as this specification:
+            The above is exactly the same as this specification:
             <pre>
     0E40   CTCE    0E41=192.168.1.200
     0E41   CTCE    0E40=192.168.1.200
@@ -4728,6 +5054,19 @@ ROUTE  00  172.21.3.32  255.255.255.224
     in a single file.
     <p>
 
+<a name="ckdblkdev"></a>
+    On Linux, the argument may also specify a host block device, such as
+    a disk partition or an LVM logical volume (for example
+    <code>/dev/vg0/MVSRES</code>), onto which an uncompressed single-file
+    CKD image (CKD or CKD64) has been copied with <code>dd</code>.
+    Such a device is usually larger than the image it holds (its size is
+    rounded up by the partitioning tool or by LVM), so the number of
+    cylinders cannot be derived from its size: the
+    <a href="#ckdcyls"><code>cyls=</code></a> argument is then required.
+    Compressed (CCKD) images, shadow files and multiple file volumes
+    are not supported on a block device.
+    <p>
+
     Alternatively, the argument may specify the name of a file containing
     a compressed CCKD DASD image.  The CKD driver will automatically detect
     whether the file contains a regular CKD image or a compressed CCKD
@@ -4777,7 +5116,9 @@ ROUTE  00  172.21.3.32  255.255.255.224
 <a name="shadow"></a>
     <dt><code>sf=<em>shadow-file-filename-template</em></code>
     <dd><p>
-        Shadow files are only supported for compressed dasd images.
+        Shadow files are supported for compressed dasd images, and for uncompressed
+        64-bit CKD64 images, which are then never written: all updates go to the shadow files
+        (see "<a href="cckddasd.html#shadowfiles">Shadow Files</a>").
         <p>
 
         A shadow file contains all the changes made to the emulated dasd since
@@ -4850,31 +5191,71 @@ ROUTE  00  172.21.3.32  255.255.255.224
         Specifies the type of control unit to which this device is attached.
         The use of this parameter does not necessarily imply that
         all functions of the specified control unit are emulated.
-        Its sole purpose is to force a particular control unit type
+        Its primary purpose is to force a particular control unit type
         to be indicated in the data returned by SENSE ID and similar CCW's.
         <p>
-        The default value depends on the device type:
+        <b>Please note</b> that this option must be specified in lower case "<code>cu=</code>".
+        Using upper case "<code>CU=</code>" will <u><i>not</i></u> be recognized and will result in an error.
+        <p>
+        The <i><u>default</u></i> <code>cu=</code> value depends on the device type:
+
+FISH TEST...
+FISH TEST...
+FISH TEST...
+
         <blockquote>
             <table border=1 cellpadding=3>
-            <tr align="center"><th>&nbsp;Dasd Device type&nbsp;</th><th>&nbsp;Default 'cu=' Control Unit Type&nbsp;</th></tr>
-            <tr align="center"><td>2311</td><td>2841</td></tr>
-            <tr align="center"><td>2314</td><td>2314</td></tr>
-            <tr align="center"><td>3330 3340<br>3350 3375<br>3380</td><td>3880</td></tr>
-            <tr align="center"><td>3390</td><td>3990</td></tr>
-            <tr align="center"><td>9345</td><td>9343</td></tr>
+            <tr align="center"><th>&nbsp; Dasd Device type &nbsp;</th><th>&nbsp; DEFAULT &nbsp;control unit type &nbsp;</th></tr>
+            <tr align="center"><td> 2305 </td><td> 2835 </td></tr>
+            <tr align="center"><td> 2311 </td><td> 2841 </td></tr>
+            <tr align="center"><td> 2314 </td><td> 2314 </td></tr>
+            <tr align="center"><td> 3330 </td><td> 3830 </td></tr>
+            <tr align="center"><td> 3340 </td><td> 3830 </td></tr>
+            <tr align="center"><td> 3350 </td><td> 3830 </td></tr>
+            <tr align="center"><td> 3375 </td><td> 3880 </td></tr>
+            <tr align="center"><td> 3380 </td><td> 3880 </td></tr>
+            <tr align="center"><td> <b>3390</b> </td><td> <b>2107</b> </td></tr>
+            <tr align="center"><td> 9345 </td><td> 9343 </td></tr>
             </table>
         </blockquote>
+
         <p>
-        Other values which may be specified for 3390 dasd device types are
-        <code>3990-3</code> and <code>3990-6</code>.
+
+        Other supported <code>cu=</code> values, each with a different set of features, are:
+
         <p>
-        For modern "z" operating systems such as z/OS and z/VM using 3390 dasds,
-        <code>cu=3990-6</code> should be specified. For older legacy type operating
-        systems, <code>cu=3990-3</code> is probably what should be specified instead.
-        The default control unit type of <code>cu=3990</code> is rarely what you actually want.
+
+        <blockquote>
+            <table border=1 cellpadding=3>
+            <tr align="center"><th>&nbsp; Dasd Device type &nbsp;</th><th>&nbsp; OTHER control unit types &nbsp;</th></tr>
+            <tr align="center"><td> 3375 </td><td> 3880-1 </td></tr>
+            <tr align="center"><td> 3380 </td><td> 3880-3 </td></tr>
+            <tr align="center"><td> 3390 </td><td> 3990<br> 3990-2<br> 3990-3<br> 3990-6</td></tr>
+            <tr align="center"><td> 9345 </td><td> 9343-0 </td></tr>
+            </table>
+        </blockquote>
+
         <p>
-        <i>Please note</i> that this option must be specified in lower case "<code>cu=</code>".
-        Using upper case "<code>CU=</code>" will not be recognized and will result in an error.
+
+        For modern "z" operating systems (such as z/OS and z/VM, etc) using 3390 dasds,
+        <code>'cu=2107'</code> should usually be specified <i>(which is the <b>new default</b>
+        for 3390 dasds).</i><br>
+
+        <p>
+
+        The <i>old (prior)</i> default of <code>'cu=3990-6'</code> should still work for those
+        guest operating systems which do <i>not</i> require support for the E7 Prefix CCW,
+        but for those guest operating systems which <b><i><u>do</u></i></b> require support
+        for the E7 Prefix CCW <i>(such as <u><i><b>recent</b></i></u> versions of <b>z/VM</b> for
+        example)</i>, you should <i><u>no longer use</u></i> <code>'cu=3990-6'</code>.&nbsp;
+        &nbsp;Instead, you should use use the new <code>'cu=2107'</code> specification instead.
+
+        <p>
+
+        For <i><u>much older <b>legacy</b></u></i> type operating systems using 3390 dasd
+        (including older versions of z/VM such as z/VM 5.1 for example), <code>'cu=3990-3'</code>
+        (or <code>'cu=3990'</code>) is probably what should be used instead.
+
         <p>
 
 <a name="ckdser"></a>
@@ -4883,6 +5264,24 @@ ROUTE  00  172.21.3.32  255.255.255.224
         Defines an optional overriding 12-digit serial number to be used for this device.
         The specified serial number will be used regardless of whatever
         permanent or randomly assigned serial number the device might have (if any).
+        <p>
+
+<a name="ckdcyls"></a>
+    <dt><code>cyls=<em>n</em></code>
+    <dd><p>
+        Specifies the number of cylinders of the volume.
+        <p>
+        It is required when the file name is a host
+        <a href="#ckdblkdev">block device</a>: the device must then be
+        at least as large as the image (512 + <em>n</em> &times; heads
+        &times; track size bytes), and anything beyond that is ignored.
+        Specify the exact number of cylinders of the image that was copied
+        onto the device: a larger value is accepted as long as the device
+        is large enough, and the guest would then see cylinders that do not
+        belong to the volume.
+        <p>
+        For a regular image file, <code>cyls=</code> is optional and is
+        only checked against the size of the image.
         <p>
 
     </dl> <!-- end (CKD) additional DASD arguments  -->
@@ -5158,7 +5557,7 @@ ROUTE  00  172.21.3.32  255.255.255.224
     <dt><code>KA=NO &#124; <em>(idle,intv,count)</em></code>
     <dd><p>
         Defines the TCP/IP keepalive settings for this line's connections.
-        Refer the the <a href="#CONKPALV">CONKPALV</a> statement for details.
+        Refer the <a href="#CONKPALV">CONKPALV</a> statement for details.
         <p>
 
     <dt><code>LNCTL=TELE2 &#124; IBM1 &#124; BSC</code>
@@ -5207,13 +5606,13 @@ ROUTE  00  172.21.3.32  255.255.255.224
 <dt><em>Host Interface Machine (HIM) device</em>
 <dd><p>
 
-    These device types emulate the Host Interface Machine (HIM) devices that 
+    These device types emulate the Host Interface Machine (HIM) devices that
     are used to connect a host running The Michigan Terminal System (MTS)
     to the Internet.  The device type (TLNT, TCPH, or UDPH) should match
     the device type configured into MTS.
     <p>
 
-    The only parameter is the IP address the emulated interface 
+    The only parameter is the IP address the emulated interface
     should bind to.
     <p>
 

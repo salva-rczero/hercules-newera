@@ -95,28 +95,24 @@ static int syntax( const char* pgm, const char* msgfmt, ... )
 
     if (msgfmt)
     {
-        const int  chunksize  = 128;
-        int        rc         = -1;
-        int        buffsize   =  0;
-        char*      msgbuf     = NULL;
         va_list    vargs;
+        int        rc;
+        char*      msgbuf     = NULL;
 
-        do
+        va_start( vargs, msgfmt );
+        rc = vasprintf( &msgbuf, msgfmt, vargs );
+        va_end( vargs );
+
+        if (rc >= 0)
         {
-            if (msgbuf) free( msgbuf );
-            if (!(msgbuf = calloc( 1, buffsize += chunksize )))
-                BREAK_INTO_DEBUGGER();
-
-            va_end(   vargs );
-            va_start( vargs, msgfmt );
-
-            rc = vsnprintf( msgbuf, buffsize, msgfmt, vargs );
+            // "Syntax error: %s"
+            FWRMSG( stderr, HHC02959, "E", msgbuf );
+            free( msgbuf );
         }
-        while (rc < 0 || rc >= buffsize);
-
-        // "Syntax error: %s"
-        FWRMSG( stderr, HHC02959, "E", msgbuf );
-        free( msgbuf );
+        else
+        {
+            BREAK_INTO_DEBUGGER();
+        }
     }
 
     // "Usage: %s [-r] [-c] [-q] [-v] infile outfile"
@@ -337,7 +333,7 @@ CKD_DEVHDR      devhdr;                 /* Device header             */
     if (imgtyp & FBA32_CMP_OR_SF_TYP)
         fba = true;
 
-    /* Open ouput file */
+    /* Open output file */
     if ((ofd = HOPEN( ofile,
         O_CREAT | O_WRONLY | O_BINARY | (replace ? 0 : O_EXCL),
         S_IRUSR | S_IWUSR | S_IRGRP)) < 0)
@@ -691,7 +687,7 @@ CKD_DEVHDR      devhdr;                 /* Device header             */
             FWRMSG( stderr, HHC02958, "E", "lseek()", strerror( errno ));
             return -1;
         }
-        ASSERT( tmppos == oL1tab[i] );
+        ASSERT( tmppos == (off_t) oL1tab[i] );
         if ((rc = write( ofd, &oL2tab[i*256], size )) < (int) size )
         {
             // "Error in function %s: %s"

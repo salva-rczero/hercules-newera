@@ -39,6 +39,57 @@
 #endif
 
 /*-------------------------------------------------------------------*/
+/* PACKED(...): define a struct with no inter-member padding by      */
+/* wrapping an entire definition so packing is applied only to that  */
+/* struct and can never leak into the rest of the header:            */
+/*                                                                   */
+/*     PACKED(struct _FOO {                                          */
+/*         BYTE    a, b;                                             */
+/*         INT     c;                                                */
+/*     });                                                           */
+/*     typedef struct _FOO FOO;                                      */
+/*-------------------------------------------------------------------*/
+
+#if defined(_MSC_VER)
+  #define PACKED(...)    __pragma(pack(push, 1)) __VA_ARGS__ __pragma(pack(pop))
+#else
+  #define PACKED(...)    __VA_ARGS__ __attribute__((__packed__))
+#endif
+
+/*-------------------------------------------------------------------*/
+/*              Define THREAD_LOCAL attributes by compiler           */
+/*-------------------------------------------------------------------*/
+
+#if !defined(THREAD_LOCAL)
+  #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+                                && !defined __STDC_NO_THREADS__
+    #define THREAD_LOCAL _Thread_local
+  #elif defined(_MSC_VER)
+    #define THREAD_LOCAL __declspec(thread)
+  #elif defined(__GNUC__) || defined(__clang__) || defined(__INTEL_COMPILER)
+    #define THREAD_LOCAL __thread
+  #else
+    #define THREAD_LOCAL /* thread_local */
+  #endif
+#endif
+
+/*-------------------------------------------------------------------*/
+/*              Define NORETURN attributes by compiler               */
+/*-------------------------------------------------------------------*/
+
+#if !defined(ATTR_NORETURN)
+  #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+    #define ATTR_NORETURN _Noreturn
+  #elif defined(__GNUC__) && __GNUC__ >= 4
+    #define ATTR_NORETURN __attribute__ ((__noreturn__))
+  #elif defined(_MSC_VER) && _MSC_VER >= 1200
+    #define ATTR_NORETURN __declspec(noreturn)
+  #else
+    #define ATTR_NORETURN /* noreturn */
+  #endif
+#endif
+
+/*-------------------------------------------------------------------*/
 /*         Round a value 'x' up to the next 'b' boundary             */
 /*-------------------------------------------------------------------*/
 #define ROUND_UP(x,b)       ((x)?((((x)+((b)-1))/(b))*(b)):(b))
@@ -116,7 +167,11 @@
  *
  *  On failure, attempts to typedef an array type of negative size
  *  resulting in a compiler error message that might look something
- *  like the following:
+ *  like the following if compiling with a C11 enabled compiler:
+ *
+ *      demo.c:32: error: static assertion failed: "assertion_failed_demo_c_32"
+ *
+ *  or with an older standard-enabled:
  *
  *      demo.c:32: error: size of array 'assertion_failed_demo_c_32' is negative
  *
@@ -140,9 +195,16 @@
  */
 #if !defined( CASSERT )
 #define       CASSERT( cond, file )     _CASSERT_LINE( cond, __LINE__, file )
-#define      _CASSERT_PASTE( a, b )     a ## b
-#define      _CASSERT_LINE( cond, line, file ) \
-typedef char _CASSERT_PASTE( assertion_failed_ ## file, line )[ 2 * !!(cond) - 1 ]
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L /* >= C11 */
+  #define    _CASSERT_STR_( a )         #a
+  #define    _CASSERT_STR( a )          _CASSERT_STR_( a )
+  #define    _CASSERT_LINE( cond, line, file ) \
+  _Static_assert( cond, #file "_" _CASSERT_STR( line ) )
+#else
+  #define    _CASSERT_PASTE( a, b )     a ## b
+  #define    _CASSERT_LINE( cond, line, file ) \
+  typedef char _CASSERT_PASTE( assertion_failed_ ## file ## _, line )[ 2 * !!(cond) - 1 ]
+#endif
 #endif
 
 /*-------------------------------------------------------------------*/
@@ -152,7 +214,7 @@ typedef char _CASSERT_PASTE( assertion_failed_ ## file, line )[ 2 * !!(cond) - 1
 #undef likely
 #undef unlikely
 
-#ifdef _MSVC_
+#if defined(_MSVC_) && !defined( __clang__ )
 
   #define likely(_c)      ( (_c) ? ( __assume((_c)), 1 ) :                    0   )
   #define unlikely(_c)    ( (_c) ?                   1   : ( __assume(!(_c)), 0 ) )
@@ -406,7 +468,7 @@ typedef int CMPFUNC(const void*, const void*);
 
 /* Instruction count for a CPU */
 #define INSTCOUNT(_regs) \
- (HOST(_regs)->prevcount + HOST(_regs)->instcount)
+ (HOST(_regs)->instcount)
 
 /*-------------------------------------------------------------------*/
 /*                  Obtain/Release mainlock                          */
@@ -519,7 +581,7 @@ typedef int CMPFUNC(const void*, const void*);
 /*-------------------------------------------------------------------*/
 /*      CRASH                       (with hopefully a dump)          */
 /*-------------------------------------------------------------------*/
-#define CRASH()         do { BYTE* p=NULL; *p=0; } while (0)
+#define CRASH()         do { volatile BYTE* p=NULL; *p=0; } while (0)
 
 /*-------------------------------------------------------------------*/
 /*      Perform standard utility initialization                      */
@@ -784,7 +846,7 @@ typedef int CMPFUNC(const void*, const void*);
 /*               Define compiler error bypasses                      */
 /*********************************************************************/
 
-#ifdef _MSVC_
+#if defined( _MSVC_ ) && !defined( __clang__ )
 
     /*
      *  MS VC Bug ID 363375 Bypass
@@ -808,5 +870,91 @@ typedef int CMPFUNC(const void*, const void*);
     #define DISABLE_VS_BUG_ID_363375_BYPASS     /* (nothing) */
 
 #endif // _MSVC_
+
+/*-------------------------------------------------------------------*/
+/*                 CCW tracing helper macro                          */
+/*-------------------------------------------------------------------*/
+#define DISPLAY_CCW( _did, _dev, _ccw, _addr, _count, _flags )         \
+                                                                       \
+    display_ccw( (_did), (_dev), (_ccw), (_addr), (_count), (_flags),  \
+                 __FILE__, __LINE__, __FUNCTION__ )
+
+
+/*-------------------------------------------------------------------*/
+/*   Hercules --> HercGUI / HercGUI <-- Hercules stream debugging    */
+/*-------------------------------------------------------------------*/
+#ifdef HG_GH_DEBUG
+
+#define OPEN_X_TO_X()       /* Open both debugging files */            \
+                                                                       \
+    do                                                                 \
+    {                                                                  \
+        if         (!H_to_G) {                                         \
+                     H_to_G = fopen(                                   \
+                     H_to_G_PATH, "wb" );                              \
+            setvbuf( H_to_G, NULL, _IONBF, 0 );                        \
+                 LOG_H_to_G( "opened...\n" );                          \
+        }                                                              \
+        if         (!H_fr_G) {                                         \
+                     H_fr_G = fopen(                                   \
+                     H_fr_G_PATH, "wb" );                              \
+            setvbuf( H_fr_G, NULL, _IONBF, 0 );                        \
+                 LOG_H_fr_G( "opened...\n" );                          \
+        }                                                              \
+    }                                                                  \
+    while (0)
+
+
+#define CLOSE_X_TO_X()         /* Close both debugging files */        \
+                                                                       \
+      do                                                               \
+      {                                                                \
+          if         (H_to_G) {                                        \
+                  LOG_H_to_G( "closed...\n" );                         \
+              fclose( H_to_G );                                        \
+                      H_to_G = NULL;                                   \
+          }                                                            \
+          if         (G_fr_H) {                                        \
+                  LOG_G_fr_H( "closed...\n" );                         \
+              fclose( G_fr_H );                                        \
+                      G_fr_H = NULL;                                   \
+          }                                                            \
+      }                                                                \
+      while (0)
+
+
+#define LOG_X_to_X( file, msg )  /* log a stream debugging message */  \
+                                                                       \
+    do                                                                 \
+    {                                                                  \
+        size_t size = strlen( msg );                                   \
+        fwrite( msg, size, 1, file );                                  \
+        fflush( file );                                                \
+    }                                                                  \
+    while (0)
+
+
+#define LOG_X_fr_X( file, msg )  /* log a stream debugging message */  \
+                                                                       \
+    do                                                                 \
+    {                                                                  \
+        fprintf( file, "%s\n", msg );                                  \
+        fflush( file );                                                \
+    }                                                                  \
+    while (0)
+
+
+#define LOG_H_to_G( msg )       LOG_X_to_X( H_to_G, msg )
+#define LOG_H_fr_G( msg )       LOG_X_fr_X( H_fr_G, msg )
+
+#else
+
+#define OPEN_X_TO_X()           /* (nothing) */
+#define CLOSE_X_TO_X()          /* (nothing) */
+
+#define LOG_H_to_G( msg )       /* (nothing) */
+#define LOG_H_fr_G( msg )       /* (nothing) */
+
+#endif // HG_GH_DEBUG
 
 #endif // _HMACROS_H

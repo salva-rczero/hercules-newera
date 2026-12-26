@@ -72,7 +72,7 @@
 /*                                                                   */
 /* Note: An immediate command is defined as a command which returns  */
 /* CE (channel end) during initialization (that is, no data is       */
-/* actually transfered). In this case, IL is not indicated for a     */
+/* actually transferred). In this case, IL is not indicated for a    */
 /* Format 0 or Format 1 CCW when IL Suppression Mode is in effect.   */
 /*                                                                   */
 /*-------------------------------------------------------------------*/
@@ -325,6 +325,8 @@ int  CTCI_Init( DEVBLK* pDEVBLK, int argc, char *argv[] )
 #endif
 #endif
 
+#if !defined( HAVE_NET_IF_UTUN_H )
+
         VERIFY( TUNTAP_SetIPAddr  ( pDevCTCBLK->szTUNIfName, pDevCTCBLK->szDriveIPAddr ) == 0 );
 
         VERIFY( TUNTAP_SetDestAddr( pDevCTCBLK->szTUNIfName, pDevCTCBLK->szGuestIPAddr ) == 0 );
@@ -336,7 +338,13 @@ int  CTCI_Init( DEVBLK* pDEVBLK, int argc, char *argv[] )
         VERIFY( TUNTAP_SetMTU     ( pDevCTCBLK->szTUNIfName, pDevCTCBLK->szMTU         ) == 0 );
 
         VERIFY( TUNTAP_SetFlags   ( pDevCTCBLK->szTUNIfName, nIFFlags                  ) == 0 );
+#else // !defined( HAVE_NET_IF_UTUN_H )
 
+        UNREFERENCED( nIFFlags );
+
+        VERIFY( TUNTAP_SetPt2PtAddr( pDevCTCBLK->szTUNIfName, pDevCTCBLK->szDriveIPAddr
+                                                            , pDevCTCBLK->szGuestIPAddr ) == 0 );
+#endif // defined( HAVE_NET_IF_UTUN_H )
     }
 
     // Copy the fd to make panel.c happy
@@ -1010,7 +1018,7 @@ void  CTCI_Write( DEVBLK* pDEVBLK,   U32   sCount,
 // a block (CTCIHDR) specify the offset in the buffer of the next block.
 // The final block in indicated by a CTCIHDR offset value of 0x0000.
 //
-// Within each block, each IP frame is preceeded by a segment header
+// Within each block, each IP frame is preceded by a segment header
 // (CTCISEG). This segment header has a 2 byte length field that
 // specifies the length of the segment (including the segment header),
 // a 2 byte frame type field (always 0x0800 = IPv4), and a 2 byte
@@ -1195,7 +1203,9 @@ static int  CTCI_EnqueueIPFrame( DEVBLK* pDEVBLK,
 static int  ParseArgs( DEVBLK* pDEVBLK, PCTCBLK pCTCBLK,
                        int argc, char** argx )
 {
+#if !defined( OPTION_W32_CTCI )
     int             saw_if = 0;       /* -if specified               */
+#endif
     int             saw_conf = 0; /* Other configuration flags present */
     struct in_addr  addr;               // Work area for addresses
     int             iMTU;
@@ -1471,10 +1481,10 @@ static int  ParseArgs( DEVBLK* pDEVBLK, PCTCBLK pCTCBLK,
         //    configured by CTCI.
         // b) One parameter when the -x option has not been specified.
         //    The single parameter specifies the name of a pre-configured
-        //    TUN inferface that CTCI will use.
+        //    TUN interface that CTCI will use.
         // c) Zero parameters when the -x option has been specified. The
         //    The -x option specified the name of a pre-configured TUN
-        //    inferface that CTCI will use..
+        //    interface that CTCI will use..
         // For Windows there can be:-
         // a) Two parameters (a pair of IPv4 addresses).
         if (argc == 2 ) /* Not pre-configured, but possibly pre-named */

@@ -33,7 +33,6 @@ DISABLE_GCC_UNUSED_SET_WARNING;
 int cckd64_dasd_init_handler ( DEVBLK *dev, int argc, char *argv[] )
 {
 CCKD64_EXT  *cckd;                      /* -> cckd extension         */
-DEVBLK      *dev2;                      /* -> device in cckd queue   */
 int          i;                         /* Counter                   */
 int          fdflags;                   /* File flags                */
 char         buf[32];                   /* Work buffer                      */
@@ -77,8 +76,23 @@ char         buf[32];                   /* Work buffer                      */
         }
         cckd->cckd_maxsize = CCKD64_MAXSIZE;
 
-        /* call the chkdsk function */
-        if (cckd64_chkdsk (dev, 0) < 0)
+        /* Uncompressed CKD64 base image (only reached with shadow
+           files): it is opened read-only for the CCKD code, so that
+           every update goes to a shadow file (one is created by
+           cckd64_sf_init if none exists yet). */
+        {
+            CKD_DEVHDR  devhdr;
+            if (cckd64_read( dev, 0, 0, &devhdr, CKD_DEVHDR_SIZE ) < 0)
+                return -1;
+            if (is_dh_devid_typ( devhdr.dh_devid, CKD_P064_TYP ))
+            {
+                cckd->rawbase = 1;
+                cckd->open[0] = CCKD_OPEN_RO;
+            }
+        }
+
+        /* call the chkdsk function (not for an uncompressed base) */
+        if (!cckd->rawbase && cckd64_chkdsk (dev, 0) < 0)
             return -1;
 
         /* Perform initial read */
@@ -103,10 +117,9 @@ char         buf[32];                   /* Work buffer                      */
 
     /* Insert the device into the cckd device queue */
     cckd_lock_devchain(1);
-    for (cckd = NULL, dev2 = cckdblk.dev1st; dev2; dev2 = cckd->devnext)
-        cckd = dev2->cckd_ext;
-    if (cckd) cckd->devnext = dev;
-    else cckdblk.dev1st = dev;
+    {
+        add_dev_to_cckd_chain_locked( dev );
+    }
     cckd_unlock_devchain();
 
     cckdblk.batch = dev->batch;
@@ -186,16 +199,8 @@ int             rc, i;                  /* Return code, Loop index   */
 
     /* Remove the device from the cckd queue */
     cckd_lock_devchain(1);
-    if (dev == cckdblk.dev1st) cckdblk.dev1st = cckd->devnext;
-    else
     {
-        DEVBLK *dev2 = cckdblk.dev1st;
-        CCKD64_EXT *cckd2 = dev2->cckd_ext;
-        while (cckd2->devnext != dev)
-        {
-           dev2 = cckd2->devnext; cckd2 = dev2->cckd_ext;
-        }
-        cckd2->devnext = cckd->devnext;
+        remove_dev_from_cckd_chain_locked( dev );
     }
     cckd_unlock_devchain();
 
@@ -375,7 +380,7 @@ CCKD64_EXT     *cckd;                   /* -> cckd extension         */
 /* Open a cckd file                                                  */
 /*                                                                   */
 /* If O_CREAT is not set and mode is non-zero then the error message */
-/* will be supressed.                                                */
+/* will be suppressed.                                               */
 /*-------------------------------------------------------------------*/
 int cckd64_open (DEVBLK *dev, int sfx, int flags, mode_t mode)
 {
@@ -663,6 +668,9 @@ int cckd64_update_track (DEVBLK *dev, int trk, int off,
 CCKD64_EXT     *cckd;                   /* -> cckd extension         */
 int             rc;                     /* Return code               */
 
+    if (!dev->cckd64)
+        return cckd_update_track( dev, trk, off, buf, len, unitstat );
+
     cckd = dev->cckd_ext;
 
     /* Error if opened read-only */
@@ -713,6 +721,10 @@ int             rc;                     /* Return code               */
         dev->bufupd = 1;
         shared_update_notify (dev, trk);
     }
+
+    /* Ensure the Dasd Hardener is running, if it's supposed to be. */
+    if (cckdblk.dhint > 0)
+        cckd_dhstart( false );
 
     return len;
 
@@ -786,7 +798,8 @@ int             maxlen;                 /* Size for cache entry      */
         {
             len = cache_getval(CACHE_DEVBUF, dev->cache) + CKD_TRKHDR_SIZE;
             newbuf = cckd64_uncompress (dev, cbuf, len, maxlen, blkgrp);
-            if (newbuf == NULL) {
+            if (newbuf == NULL)
+            {
                 dev->sense[0] = SENSE_EC;
                 *unitstat = CSW_CE | CSW_DE | CSW_UC;
                 dev->bufcur = dev->cache = -1;
@@ -1023,7 +1036,7 @@ cckd_read_trk_retry:
 
         release_lock (&cckd->cckdiolock);
 
-        /* Asynchrously schedule readaheads */
+        /* Asynchronously schedule readaheads */
         if (curtrk > 0 && trk > curtrk && trk <= curtrk + 2)
             cckd_readahead (dev, trk);
 
@@ -1176,7 +1189,7 @@ TID             tid;                    /* Writer thread id          */
             /* Release lock across thread create to prevent interlock  */
             release_lock(&cckdblk.wrlock);
             {
-                rc = create_thread( &tid, JOINABLE, cckd_writer, NULL, CCKD_WR_THREAD_NAME );
+                rc = create_thread( &tid, DETACHED, cckd_writer, NULL, CCKD_WR_THREAD_NAME );
             }
             obtain_lock(&cckdblk.wrlock);
 
@@ -1274,11 +1287,9 @@ DEVBLK         *dev = data;             /* -> device block           */
 /*-------------------------------------------------------------------*/
 void cckd64_writer_write( int writer, int o )
 {
-TID             tid;                    /* Writer thead id           */
 CCKD64_EXT*     cckd;                   /* -> cckd extension         */
 DEVBLK*         dev;                    /* Device block              */
 U16             devnum;                 /* Device number             */
-int             rc;                     /* (work) return code        */
 int             trk;                    /* Track number              */
 BYTE*           buf;                    /* Buffer                    */
 BYTE*           bufp;                   /* Buffer to be written      */
@@ -1360,41 +1371,9 @@ BYTE            buf2[ 64*1024 ];        /* 64K Compress buffer       */
 
         /* Write the track image */
         cckd64_write_trkimg( dev, bufp, bufl, trk, CCKD_SIZE_ANY );
+        cckd->needsdh = 1;    /* We've updated the file. */
     }
     release_lock( &cckd->filelock );
-
-    /* Schedule the garbage collector */
-    obtain_lock( &cckdblk.gclock );/* ensure read integrity for gc count */
-    {
-        if (cckdblk.gcint > 0 && cckdblk.gcs < cckdblk.gcmax)
-        {
-            /* Schedule a new garbage collector thread */
-
-            if (!cckdblk.batch || cckdblk.batchml > 1)
-                // "Starting thread %s, active=%d, started=%d, max=%d"
-                WRMSG( HHC00107, "I", CCKD_GC_THREAD_NAME "()",
-                    cckdblk.gca, cckdblk.gcs, cckdblk.gcmax );
-
-            ++cckdblk.gcs;
-
-            /* Release lock across thread create to prevent interlock  */
-            release_lock( &cckdblk.gclock );
-            {
-                rc = create_thread( &tid, JOINABLE, cckd_gcol, NULL, CCKD_GC_THREAD_NAME );
-            }
-            obtain_lock( &cckdblk.gclock );
-
-            if (rc)
-            {
-                // "Error in function create_thread() for %s %d of %d: %s"
-                WRMSG( HHC00106, "E", CCKD_GC_THREAD_NAME "()",
-                    cckdblk.gcs-1, cckdblk.gcmax, strerror( rc ));
-
-                --cckdblk.gcs;
-            }
-        }
-    }
-    release_lock( &cckdblk.gclock );
 
     obtain_lock( &cckd->cckdiolock );
     {
@@ -1413,8 +1392,9 @@ BYTE            buf2[ 64*1024 ];        /* 64K Compress buffer       */
                 || !cckd->wrpending
                )
         )
-        {   CCKD_TRACE( "writer[%d] cache[%2.2d] %d signalling write complete",
-                        writer, o, trk );
+        {
+            CCKD_TRACE( "writer[%d] cache[%2.2d] %d signalling write complete",
+                         writer, o, trk );
 
             broadcast_condition( &cckd->cckdiocond );
         }
@@ -1423,6 +1403,14 @@ BYTE            buf2[ 64*1024 ];        /* 64K Compress buffer       */
 
     CCKD_TRACE( "%d wrtrk[%2.2d] %d complete flags:%8.8x",
                 writer, o, trk, cache_getflag( CACHE_DEVBUF, o ));
+
+    /* Schedule the garbage collector, if it needs to be. */
+    if (cckdblk.gcint > 0)
+        cckd_gcstart( false );
+
+    /* Ensure the Dasd Hardener is running, if it's supposed to be. */
+    if (cckdblk.dhint > 0)
+        cckd_dhstart( false );
 
 } /* end function cckd64_writer_write */
 
@@ -2074,6 +2062,56 @@ U64             off;                    /* Offset to l1 entry        */
 } /* end function cckd64_write_l1ent */
 
 /*-------------------------------------------------------------------*/
+/* Initial read of an uncompressed CKD64 base image                  */
+/*                                                                   */
+/* An uncompressed base has no compressed header and no lookup       */
+/* tables: they are built in storage.  Every L1 entry points to an   */
+/* L2 table that cckd64_read_l2 builds on the fly, with each track   */
+/* at its fixed offset in the file.  An uncompressed track starts    */
+/* with its home address, whose first byte is zero: it is read as an */
+/* uncompressed (CCKD_COMPRESS_NONE) track image.                    */
+/*-------------------------------------------------------------------*/
+static int cckd64_read_init_rawbase( DEVBLK* dev )
+{
+    CCKD64_EXT*     cckd = dev->cckd_ext;
+    CCKD64_DEVHDR*  chdr = &cckd->cdevhdr[0];
+    S32             numl1;              /* Number of L1 entries      */
+    int             i;                  /* Index                     */
+
+    CCKD_TRACE( "file[0] read_init uncompressed base, %d tracks", dev->ckdtrks );
+
+    cckd->ckddasd    = 1;
+    cckd->swapend[0] = 0;
+    numl1 = (dev->ckdtrks + 255) / 256;
+
+    memset( chdr, 0, CCKD64_DEVHDR_SIZE );
+    chdr->cdh_vrm[0]  = CCKD_VERSION;
+    chdr->cdh_vrm[1]  = CCKD_RELEASE;
+    chdr->cdh_vrm[2]  = CCKD_MODLVL;
+    chdr->cdh_opts    = cckd_def_opt_bigend();
+    chdr->num_L1tab   = numl1;
+    chdr->num_L2tab   = 256;
+    STORE_LE_FW( chdr->cdh_cyls, dev->ckdcyls );
+    chdr->cdh_size    =
+    chdr->cdh_used    = CKD_DEVHDR_SIZE + (U64)dev->ckdtrks * dev->ckdtrksz;
+    chdr->cdh_nullfmt = (dev->oslinux && dev->devtype == 0x3390)
+                      ? CKD_NULLTRK_FMT2 : 0;
+    chdr->cmp_algo    = CCKD_COMPRESS_ZLIB;   /* for the shadow files */
+    chdr->cmp_parm    = -1;
+
+    cckd->L1tab[0] = cckd_free( dev, "l1", cckd->L1tab[0] );
+    if ((cckd->L1tab[0] = cckd_malloc( dev, "l1", numl1 * CCKD64_L1ENT_SIZE )) == NULL)
+        return -1;
+
+    /* Any value other than 0 (null table) and CCKD64_MAXSIZE (table
+       in a lower file): the L2 tables are built by cckd64_read_l2 */
+    for (i = 0; i < numl1; i++)
+        cckd->L1tab[0][i] = CCKD64_L1TAB_POS;
+
+    return 0;
+}
+
+/*-------------------------------------------------------------------*/
 /* Initial read                                                      */
 /*-------------------------------------------------------------------*/
 int cckd64_read_init (DEVBLK *dev)
@@ -2088,6 +2126,9 @@ int cckd64_read_init (DEVBLK *dev)
 
     cckd = dev->cckd_ext;
     sfx  = cckd->sfn;
+
+    if (!sfx && cckd->rawbase)
+        return cckd64_read_init_rawbase( dev );
 
     CCKD_TRACE( "file[%d] read_init", sfx );
 
@@ -2294,6 +2335,9 @@ CCKD64_FREEBLK *fsp = NULL;             /* -> new format free space  */
 
         if (fpos)
         {
+            /* Zero entire block to avoid writing garbage to underlying file */
+            memset (&fsp[0], 0, CCKD64_FREEBLK_SIZE);
+
             /* New format free space */
             memcpy (&fsp[0], "FREE_BLK", 8);
             ppos = cckd->cdevhdr[sfx].free_off;
@@ -2395,8 +2439,21 @@ BYTE            nullfmt;                /* Null track format         */
     cache_unlock (CACHE_L2);
     if (buf == NULL) return -1;
 
+    /* Uncompressed base: each track at its fixed offset in the file */
+    if (sfx == 0 && cckd->rawbase)
+    {
+        U64 trk0 = (U64)L1idx * 256;
+        memset(buf, 0, CCKD64_L2TAB_SIZE);
+        for (i = 0; i < 256 && trk0 + i < (U64)dev->ckdtrks; i++)
+        {
+            buf[i].L2_trkoff = CKD_DEVHDR_SIZE + (trk0 + i) * dev->ckdtrksz;
+            buf[i].L2_len    =
+            buf[i].L2_size   = (U16)dev->ckdtrksz;
+        }
+        CCKD_TRACE( "l2[%d,%d] cache[%d] uncompressed base", sfx, L1idx, lru);
+    }
     /* Check for null table */
-    if (cckd->L1tab[sfx][L1idx] == 0)
+    else if (cckd->L1tab[sfx][L1idx] == 0)
     {
         memset(buf, 0, CCKD64_L2TAB_SIZE);
         if (nullfmt)
@@ -2578,7 +2635,7 @@ int             sfx,L1idx,l2x;          /* Lookup table indices      */
     L1idx = trk >> 8;
     l2x = trk & 0xff;
 
-    if (l2 != NULL) l2->L2_trkoff = l2->L2_len = l2->L2_size = 0;
+    if (l2 != NULL) l2->L2_trkoff = l2->L2_len = l2->L2_size = l2->L2_pad = 0;
 
     for (sfx = cckd->sfn; sfx >= 0; sfx--)
     {
@@ -2759,6 +2816,7 @@ int             size;                   /* Size of new track         */
         l2.L2_trkoff = off;
         l2.L2_len    = (U16)len;
         l2.L2_size   = (U16)size;
+        l2.L2_pad    = 0;
 
         if (1
             && oldl2.L2_trkoff != CCKD64_NOSIZE
@@ -2780,6 +2838,7 @@ int             size;                   /* Size of new track         */
     {
         l2.L2_trkoff = 0;
         l2.L2_len = l2.L2_size = (U16)len;
+        l2.L2_pad    = 0;
     }
 
     /* Update the level 2 entry */
@@ -3359,7 +3418,7 @@ sf_new_error:
 /*-------------------------------------------------------------------*/
 /* Add a shadow file  (sf+)                                          */
 /*-------------------------------------------------------------------*/
-DLL_EXPORT void *cckd64_sf_add (void *data)
+DLL_EXPORT void* cckd64_sf_add( void* data )
 {
 DEVBLK         *dev = data;             /* -> DEVBLK                 */
 CCKD64_EXT     *cckd;                   /* -> cckd extension         */
@@ -3413,7 +3472,8 @@ CCKD64_EXT     *cckd;                   /* -> cckd extension         */
         cckd64_harden (dev);
 
         /* Create a new shadow file */
-        if (cckd64_sf_new (dev) < 0) {
+        if (cckd64_sf_new (dev) < 0)
+        {
             WRMSG (HHC00319, "E", LCSS_DEVNUM, cckd->sfn+1,
                      cckd_sf_name(dev, cckd->sfn+1)?cckd_sf_name(dev, cckd->sfn+1):"(null)");
             goto cckd_sf_add_exit;
@@ -3568,14 +3628,30 @@ BYTE            buf[64*1024];           /* Buffer                    */
         goto sf_remove_exit;
     }
 
+    /* An uncompressed base image is never written: shadow files
+       cannot be merged into it, and removing the last shadow file
+       without merging discards the updates (an empty one replaces it) */
+    if (cckd->rawbase && to_sfx == 0)
+    {
+        if (merge)
+        {
+            // "%1d:%04X CCKD file[%d] %s: shadow file not merged: file[%d] %s%s"
+            WRMSG( HHC00324, "E", LCSS_DEVNUM, from_sfx, cckd_sf_name( dev, from_sfx ),
+                                 to_sfx, "is an uncompressed base image", "" );
+            goto sf_remove_exit;
+        }
+        add = 1;
+        goto sf_remove_rawbase;
+    }
+
     /* Attempt to re-open the `to' file read-write */
     cckd64_close( dev, to_sfx );
     if (to_sfx > 0 || !dev->ckdrdonly || force)
-        cckd64_open( dev, to_sfx, O_RDWR|O_BINARY, 1 );
+        cckd64_open( dev, to_sfx, O_RDWR | O_BINARY, 1 );
     if (cckd->fd[to_sfx] < 0)
     {
         /* `from' file can't be opened read-write */
-        cckd64_open( dev, to_sfx, O_RDONLY|O_BINARY, 0 );
+        cckd64_open( dev, to_sfx, O_RDONLY | O_BINARY, 0 );
         if (merge)
         {
             // "%1d:%04X CCKD file[%d] %s: shadow file not merged: file[%d] %s%s"
@@ -3601,6 +3677,8 @@ BYTE            buf[64*1024];           /* Buffer                    */
             goto sf_remove_exit;
         }
     }
+
+sf_remove_rawbase:
 
     cckd->sfn = to_sfx;
 
@@ -3650,9 +3728,17 @@ BYTE            buf[64*1024];           /* Buffer                    */
             for (j = 0; j < 256; j++)
             {
                 trk = i*256 + j;
-                /* Continue if from L2 entry doesn't exist */
+                /* Continue if from L2 entry doesn't exist, or if both
+                   entries are null tracks of the same format (a zero
+                   length means the format in the file's header) */
                 if (from_l2[j].L2_trkoff == CCKD64_MAXSIZE
-                 || (from_l2[j].L2_trkoff == 0 && to_l2[j].L2_trkoff == 0))
+                 || (1
+                     && from_l2[j].L2_trkoff == 0
+                     && to_l2[j].L2_trkoff == 0
+                     && (from_l2[j].L2_len ? from_l2[j].L2_len
+                                           : cckd->cdevhdr[from_sfx].cdh_nullfmt)
+                     == (to_l2[j].L2_len ? to_l2[j].L2_len : fix)
+                    ))
                     continue;
 
                 /* Read the `from' track/blkgrp image */
@@ -3757,7 +3843,7 @@ sf_remove_exit:
     /* Re-read the l1 to set L2_bounds, L2ok */
     cckd64_read_l1( dev );
 
-    release_lock (&cckd->filelock);
+    release_lock( &cckd->filelock );
 
     obtain_lock( &cckd->cckdiolock );
     {
@@ -3996,7 +4082,7 @@ int             level = 2;              /* Check level               */
 /*-------------------------------------------------------------------*/
 /* Display shadow file statistics   (sfd)                            */
 /*-------------------------------------------------------------------*/
-DLL_EXPORT void *cckd64_sf_stats (void *data)
+DLL_EXPORT void* cckd64_sf_stats( void* data )
 {
 DEVBLK         *dev = data;             /* -> DEVBLK                 */
 CCKD64_EXT     *cckd;                   /* -> cckd extension         */
@@ -4120,77 +4206,6 @@ S64             free_count=0;           /* Total number free spaces  */
 
     return NULL;
 } /* end function cckd64_sf_stats */
-
-/*-------------------------------------------------------------------*/
-/* Start garbage collector                                           */
-/*-------------------------------------------------------------------*/
-void cckd64_gcstart()
-{
-    DEVBLK*      dev;
-    CCKD64_EXT*  cckd;
-    TID tid;
-    int flag = 0;
-    int rc;
-
-    cckd_lock_devchain(0);
-    {
-        for (dev = cckdblk.dev1st; dev; dev = cckd->devnext)
-        {
-            cckd = dev->cckd_ext;
-
-            if (!dev->cckd64)
-                continue;
-
-            obtain_lock( &cckd->filelock );
-            {
-                if (cckd->cdevhdr[ cckd->sfn ].free_total)
-                {
-                    cckd->cdevhdr[ cckd->sfn ].cdh_opts |= (CCKD_OPT_OPENED | CCKD_OPT_OPENRW);
-                    cckd64_write_chdr( dev );
-                    flag = 1;
-                }
-            }
-            release_lock( &cckd->filelock );
-        }
-    }
-    cckd_unlock_devchain();
-
-    /* Schedule the garbage collector */
-    if (flag && cckdblk.gcs < cckdblk.gcmax)
-    {
-        /* ensure read integrity for gc count */
-        obtain_lock( &cckdblk.gclock );
-        {
-            if (cckdblk.gcs < cckdblk.gcmax)
-            {
-                /* Schedule a new garbage collector thread  */
-                if (!cckdblk.batch || cckdblk.batchml > 1)
-                    // "Starting thread %s, active=%d, started=%d, max=%d"
-                    WRMSG( HHC00107, "I", CCKD_GC_THREAD_NAME "() by command line",
-                        cckdblk.gca, cckdblk.gcs, cckdblk.gcmax );
-
-                ++cckdblk.gcs;
-
-                /* Release lock across thread create to prevent interlock  */
-                release_lock( &cckdblk.gclock );
-                {
-                    rc = create_thread( &tid, JOINABLE, cckd_gcol, NULL, CCKD_GC_THREAD_NAME );
-                }
-                obtain_lock( &cckdblk.gclock );
-
-                if (rc)
-                {
-                    // "Error in function create_thread() for %s %d of %d: %s"
-                    WRMSG( HHC00106, "E", CCKD_GC_THREAD_NAME "() by command line",
-                        cckdblk.gcs-1, cckdblk.gcmax, strerror( rc ));
-
-                    --cckdblk.gcs;
-                }
-            }
-        }
-        release_lock( &cckdblk.gclock );
-    }
-}
 
 /*-------------------------------------------------------------------*/
 /* Report Garbage Collection state for a given CCKD device           */
@@ -4366,22 +4381,22 @@ int             gc;                     /* Garbage collection state  */
     /* Sync the file */
     if (cckdblk.fsync && cckd->lastsync + 10 <= tv_now->tv_sec)
     {
-        obtain_lock (&cckd->filelock);
+        obtain_lock( &cckd->filelock );
         {
             rc = fdatasync (cckd->fd[cckd->sfn]);
             cckd->lastsync = tv_now->tv_sec;
         }
-        release_lock (&cckd->filelock);
+        release_lock( &cckd->filelock );
     }
 
     /* Flush the free space */
     if (cckd->cdevhdr[cckd->sfn].free_num)
     {
-        obtain_lock (&cckd->filelock);
+        obtain_lock( &cckd->filelock );
         {
             cckd64_flush_space (dev);
         }
-        release_lock (&cckd->filelock);
+        release_lock( &cckd->filelock );
     }
 }
 
@@ -4849,8 +4864,8 @@ static char    *compress[] = {"none", "zlib", "bzip2"};
     }
 
     /* Uncompress the track image */
-    switch (comp) {
-
+    switch (comp)
+    {
     case CCKD_COMPRESS_NONE:
         newlen = cckd_trklen (dev, from);
         to = from;

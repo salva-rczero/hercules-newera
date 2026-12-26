@@ -148,15 +148,20 @@ struct CCKD64_EXT {                     /* Ext for compressed ckd    */
 
         unsigned int     ckddasd:1,     /* 1=CKD dasd                */
                          fbadasd:1,     /* 1=FBA dasd                */
+                         rawbase:1,     /* 1=Base is uncompressed CKD64,
+                                             read-only, under shadows  */
                          cckdioact:1,   /* 1=Channel program active  */
                          bufused:1,     /* 1=newbuf was used         */
                          updated:1,     /* 1=Update occurred         */
                          merging:1,     /* 1=File merge in progress  */
                          stopping:1,    /* 1=Device is closing       */
-                         notnull:1,     /* 1=Device has track images */
                          L2ok:1,        /* 1=All l2s below bounds    */
                          sfmerge:1,     /* 1=sf-xxxx merge           */
                          sfforce:1;     /* 1=sf-xxxx force           */
+                                        /* Readahead Serialized      */
+        BYTE             notnull;       /* 1=Device has track images */
+                                        /* Writer Thread Serialized  */
+        BYTE             needsdh;       /* 1=written since last harden */
 
         int              sflevel;       /* sfk xxxx level            */
 

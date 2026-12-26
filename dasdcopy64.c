@@ -304,7 +304,8 @@ char            pathname[MAX_PATH];     /* file path in host format  */
 
     /* Perform sanity checks on the options... */
 
-    if (sfile && !(in & COMPMASK))        return syntax( pgm, "%s",
+    /* Shadow files: over a compressed image, or an uncompressed CKD64 one */
+    if (sfile && !(in & COMPMASK) && in != CKD64) return syntax( pgm, "%s",
         "shadow files invalid if input not compressed" );
 
     if (comp != 255 && !(out & COMPMASK)) return syntax( pgm, "%s",
@@ -662,28 +663,24 @@ int syntax( const char* pgm, const char* msgfmt, ... )
     /* Show them their syntax error... */
     if (msgfmt)
     {
-        const int  chunksize  = 128;
-        int        rc         = -1;
-        int        buffsize   =  0;
-        char*      msgbuf     = NULL;
         va_list    vargs;
+        int        rc;
+        char*      msgbuf     = NULL;
 
-        do
+        va_start( vargs, msgfmt );
+        rc = vasprintf( &msgbuf, msgfmt, vargs );
+        va_end( vargs );
+
+        if (rc >= 0)
         {
-            if (msgbuf) free( msgbuf );
-            if (!(msgbuf = malloc( buffsize += chunksize )))
-                BREAK_INTO_DEBUGGER();
-
-            va_end(   vargs );
-            va_start( vargs, msgfmt );
-
-            rc = vsnprintf( msgbuf, buffsize, msgfmt, vargs );
+            // "Syntax error: %s"
+            FWRMSG( stderr, HHC02594, "E", msgbuf );
+            free( msgbuf );
         }
-        while (rc < 0 || rc >= buffsize);
-
-        // "Syntax error: %s"
-        FWRMSG( stderr, HHC02594, "E", msgbuf );
-        free( msgbuf );
+        else
+        {
+            BREAK_INTO_DEBUGGER();
+        }
     }
 
 #ifdef CCKD_COMPRESS_ZLIB

@@ -150,7 +150,7 @@ struct  PSW
              zeroilc:1;         /* 1=Zero ILC                        */
 
     U32      zeroword;          /* esame only              (33 - 63) */
-    DW       ia;                /* Instruction addrress    (33 - 63) */
+    DW       ia;                /* Instruction address     (33 - 63) */
                                 /* or (esame)              (64 -127) */
 
     DW       amask;             /* Address wraparound mask           */
@@ -287,6 +287,9 @@ struct  TLB {
     BYTE                common[TLBN];   /* 1=Page in common segment  */
     BYTE                protect[TLBN];  /* 1=Page in protected segmnt*/
     BYTE                acc[TLBN];      /* Access type flags         */
+    BYTE                fetchok[TLBN];  /* 1=page not fetch-protected:*/
+                                        /* a pure read hits for any  */
+                                        /* access key                */
 };
 typedef struct TLB  TLB;
 
@@ -332,12 +335,12 @@ typedef struct DAT  DAT;
 #define CR0_MCX_AUTH    0x0001000000000000ULL   /* Measurement Counter
                                                    Extraction Authority       */
 
-#define CR0_TXC         0x0080000000000000ULL   /* Tranactional-Execution
+#define CR0_TXC         0x0080000000000000ULL   /* Transactional-Execution
                                                    Control                    */
 
-#define CR0_PIFO        0x0040000000000000ULL   /* Tranactional-Execution
+#define CR0_PIFO        0x0040000000000000ULL   /* Transactional-Execution
                                                    Program-Interruption-
-                                                   Filtering Overide          */
+                                                   Filtering Override         */
 
 #define CR0_TRACE_TOD           0x80000000      /* TRACE TOD-clock control    */
 #define CR0_BMPX                0x80000000      /* Block multiplex ctl  S/370 */
@@ -392,8 +395,8 @@ typedef struct DAT  DAT;
 /*-------------------------------------------------------------------*/
 /* Bit definitions for control register 2 */
 
-#define CR2_TDS         0x0000000000000004ULL /* Tranaction Diagnostic Scope   */
-#define CR2_TDC         0x0000000000000003ULL /* Tranaction Diagnostic Control */
+#define CR2_TDS         0x0000000000000004ULL /* Transaction Diagnostic Scope   */
+#define CR2_TDC         0x0000000000000003ULL /* Transaction Diagnostic Control */
 
 #define TDC_NORMAL          0     /* Normal operation                */
 #define TDC_ALWAYS_RANDOM   1     /* Abort all transactions randomly */
@@ -1118,7 +1121,7 @@ typedef struct PSA_900  PSA_900;
 
 #define MCIC_IE  0x0000000080000000ULL  /* Indirect storage error    */
 #define MCIC_AR  0x0000000040000000ULL  /* Access register validity  */
-#define MCIC_DA  0x0000000020000000ULL  /* Delayed access exeption   */
+#define MCIC_DA  0x0000000020000000ULL  /* Delayed access exception   */
 
 #define MCIC_PR  0x0000000000200000ULL  /* TOD prog. reg. validity   */
 #define MCIC_XF  0x0000000000100000ULL  /* Extended float reg val.   */
@@ -1696,6 +1699,47 @@ typedef struct MBK  MBK;
 #define PLO_CSTSTGR             22      /* C/S/TS              ESAME */
 #define PLO_CSTSTX              23      /* C/S/TS              ESAME */
 
+/* Definitions for PLO instruction with PLO_extension facility       */
+
+#define PLO_CLO                 24      /* Compare and load          */
+#define PLO_CSO                 25      /* Compare and swap          */
+#define PLO_DCSO                26      /* Double compare and swap   */
+#define PLO_CSSTO               27      /* C/S and store             */
+#define PLO_CSDSTO              28      /* C/S and double store      */
+#define PLO_CSTSTO              29      /* C/S and triple store      */
+#define PLO_TCS                 30      /* Triple compare and swap   */
+#define PLO_TCSG                31      /* Triple compare and swap   */
+#define PLO_TCSX                32      /* Triple compare and swap   */
+#define PLO_TCSO                33      /* Triple compare and swap   */
+#define PLO_QCS                 34      /* Quadruple compare and swap*/
+#define PLO_QCSG                35      /* Quadruple compare and swap*/
+#define PLO_QCSX                36      /* Quadruple compare and swap*/
+#define PLO_QCSO                37      /* Quadruple compare and swap*/
+#define PLO_LO                  38      /* Load                      */
+#define PLO_DLX                 39      /* Double load               */
+#define PLO_DLO                 40      /* Double load               */
+#define PLO_TL                  41      /* Triple load               */
+#define PLO_TLG                 42      /* Triple load               */
+#define PLO_TLX                 43      /* Triple load               */
+#define PLO_TLO                 44      /* Triple load               */
+#define PLO_QL                  45      /* Quadruple load            */
+#define PLO_QLG                 46      /* Quadruple load            */
+#define PLO_QLX                 47      /* Quadruple load            */
+#define PLO_QLO                 48      /* Quadruple load            */
+#define PLO_STO                 49      /* Store                     */
+#define PLO_DST                 50      /* Double store              */
+#define PLO_DSTG                51      /* Double store              */
+#define PLO_DSTX                52      /* Double store              */
+#define PLO_DSTO                53      /* Double store              */
+#define PLO_TST                 54      /* Triple store              */
+#define PLO_TSTG                55      /* Triple store              */
+#define PLO_TSTX                56      /* Triple store              */
+#define PLO_TSTO                57      /* Triple store              */
+#define PLO_QST                 58      /* Quadruple store           */
+#define PLO_QSTG                59      /* Quadruple store           */
+#define PLO_QSTX                60      /* Quadruple store           */
+#define PLO_QSTO                61      /* Quadruple store           */
+
 /*-------------------------------------------------------------------*/
 /* Perform Frame Management Function definitions */
 
@@ -2134,7 +2178,7 @@ struct SIE2BK
 /*068*/ FWORD  resv068f;
 /*06C*/ HWORD  todpfh;                  /* TOD pf high half          */
 /*06E*/ HWORD  todpf;                   /* TOD programmable field    */
-/*070*/ HWORD  gisa;                    /* GISA Absolute Adress      */
+/*070*/ HWORD  gisa;                    /* GISA Absolute Address     */
 /*072*/ HWORD  resv72h;
 /*074*/ BYTE   zone;                    /* Zone Number               */
 /*075*/ BYTE   resv075;

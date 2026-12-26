@@ -43,7 +43,7 @@
 /*                                                                   */
 /*                                                                   */
 /* zLinux defines which three devices addresses are used for what    */
-/* purpose depending on on the distribution.                         */
+/* purpose depending on the distribution.                            */
 /* Debian, in a file named, for example, config-ccw-0.0.0800, in the */
 /* /etc/sysconfig/hardware directory, has the CCWGROUP_CHANS         */
 /* statement. An example CCWGROUP_CHANS statement is:-               */
@@ -76,7 +76,7 @@
 /*                                                                   */
 /* z/OS defines which devices addresses are used for what purpose in */
 /* a VTAM 'Transport resource list major node' (a TRLE, see 'z/OS    */
-/* Communication Server: SNA Reource Definition Guide'). One read    */
+/* Communication Server: SNA Resource Definition Guide'). One read   */
 /* device address, one write device address, and up to 238 data      */
 /* device addresses must be specified. The read device address must  */
 /* be an even number, and the write device address must be an odd    */
@@ -122,6 +122,7 @@ DISABLE_GCC_UNUSED_FUNCTION_WARNING;
 #include "qeth.h"
 #include "opcode.h"
 #include "inline.h"
+#include "tuntap.h"
 
 
 /*-------------------------------------------------------------------*/
@@ -174,14 +175,15 @@ static void dbgtrc( const char* file, int line, const char* func,
     OSA_GRP* grp = devgrp->grp_data;
     if (grp && grp->debugmask)
     {
-      char buf[256];
+      char buf[256] = "";
       va_list   vargs;
       va_start( vargs, fmt );
       vsnprintf( buf, sizeof(buf), fmt, vargs );
+      va_end( vargs );
+
       // HHC03991D "%1d:%04X %s: %s"
       fwritemsg( file, line, func, WRMSG_NORMAL, stdout,
         "HHC03991D " HHC03991 "\n", LCSS_DEVNUM, dev->typname, buf );
-      va_end( vargs );
     }
   }
 }
@@ -205,14 +207,15 @@ static void dbgupd( const char* file, int line, const char* func,
     OSA_GRP* grp = devgrp->grp_data;
     if (grp && (grp->debugmask & DBGQETHUPDOWN))
     {
-      char buf[256];
+      char buf[256] = "";
       va_list   vargs;
       va_start( vargs, fmt );
       vsnprintf( buf, sizeof(buf), fmt, vargs );
+      va_end( vargs );
+
       // HHC03991D "%1d:%04X %s: %s"
       fwritemsg( file, line, func, WRMSG_NORMAL, stdout,
         "HHC03991D " HHC03991 "\n", LCSS_DEVNUM, dev->typname, buf );
-      va_end( vargs );
       if (what == 3) {
         mpc_display_osa_iear( dev, adr, dir, len );
       } else if (what == 2) {
@@ -263,8 +266,16 @@ static void     makepfxmask6( char* ttpfxlen6, BYTE* pfxmask6 );
 static void     qeth_init_queues(DEVBLK *dev);
 static void     qeth_init_queue(DEVBLK *dev, int output);
 #if defined( ENABLE_IPV6 )
-static void     process_l3_icmpv6_packet(DEVBLK*, OSA_GRP*, IP6FRM*);
+static void     process_l3_icmpv6_packet(DEVBLK*, OSA_GRP*, IP6FRM*, int);
 static void     calculate_icmpv6_checksum(IP6FRM*, BYTE*, int);
+static BYTE*    locate_icmpv6(IP6FRM*, int, int*);
+#if !defined( OPTION_W32_CTCI )
+  #define QETH_IPV6_RA      /* The OSA sends IPv6 Router Advertisements  */
+static void     qeth_ra_timer(DEVBLK*, OSA_GRP*);
+#endif
+#if defined( HAVE_NET_IF_UTUN_H )
+static int      is_ndp_or_mld(BYTE*, int);
+#endif
 #endif
 
 /*-------------------------------------------------------------------*/
@@ -321,6 +332,20 @@ static BYTE qeth_immed_commands [256] =
 
 
 /*-------------------------------------------------------------------*/
+/* Tokens                                                            */
+/*-------------------------------------------------------------------*/
+static  LOCK  TokenLock;
+static  int   TokenLockInitialized = FALSE;
+static  U32   uTokenIssuerRm       = 0xD8C51001;
+static  U32   uTokenCmFilter       = 0xD8C51002;
+static  U32   uTokenCmConnection   = 0xD8C51003;
+static  U32   uTokenUlpFilter      = 0xD8C51004;
+static  U32   uTokenUlpConnection  = 0xD8C51005;
+
+#define       INCREMENT_TOKEN        0x00000010
+
+
+/*-------------------------------------------------------------------*/
 /* Internal socket pipe signals used to request something            */
 /*-------------------------------------------------------------------*/
 #define QDSIG_RESET     0       /* Used to reset signal flag         */
@@ -348,6 +373,7 @@ static const char* qsig2str( BYTE sig ) {
     MSGBUF(buf,"QDSIG_0x%02X",sig);
     return buf;
 }
+
 
 /*-------------------------------------------------------------------*/
 /* The following is the original macro comment - kept for historical */
@@ -645,6 +671,203 @@ static bool tt32_multiple_ip_support()
 #endif
 
 
+/* The TUN (Linux) or utun (macOS) is a point-to-point link, whose    */
+/* IPv4 destination is one of the guest's addresses (see below).      */
+#if defined( HAVE_NET_IF_UTUN_H ) || \
+    (!defined( OPTION_W32_CTCI ) && defined( OPTION_TUNTAP_DELADD_ROUTES ))
+  #define QETH_TUN_PEER4
+#endif
+
+/* With the 'proxy' option the host publishes the guest's addresses   */
+/* on its LAN interface (proxy ARP, and on Linux proxy NDP too), so   */
+/* the guest can use addresses from the LAN's own subnets.            */
+#if defined( QETH_TUN_PEER4 ) && defined( HERC_TUN_PROXY )
+  #define QETH_TUN_PROXY
+#endif
+
+#if defined( QETH_TUN_PROXY )
+static void tun_proxy_term( void* arg );
+
+/* Publish (or withdraw) a guest address on the host's LAN interface  */
+static void tun_proxy( OSA_GRP* grp, int af, BYTE* addr, int add )
+{
+    /* Nothing is published if the TUN couldn't be created: the host */
+    /* would draw the guest's traffic from the LAN into nowhere.      */
+    if (!grp->ttproxy || !grp->ttifname[0])
+        return;
+    /* At shutdown hercifc is stopped before the devices are closed,  */
+    /* so the published addresses are withdrawn by a shutdown routine */
+    /* of their own, called first (hdl_addshut keeps one per group).  */
+    if (add)
+        hdl_addshut( "qeth_proxy_term", tun_proxy_term, grp );
+    TUNTAP_SetProxy( grp->ttproxy, af, addr, add );
+}
+#endif
+
+#if defined( QETH_TUN_PEER4 )
+/*-------------------------------------------------------------------*/
+/* Point the TUN's host IPv4 address at a guest IPv4 address         */
+/*-------------------------------------------------------------------*/
+/* One guest address is the TUN's point-to-point destination (the    */
+/* peer): the first one registered. Setting the destination again    */
+/* would replace it, leaving the earlier address unreachable from the */
+/* host, so each further guest address (a VIPA, another HOME address) */
+/* gets a host route of its own into the TUN instead. When the guest  */
+/* deletes the peer, another of its addresses takes its place.        */
+/* Layer 3 TUN/utun only: not with tap.                               */
+
+/* Is a guest IPv4 address one the host routes through the TUN?      */
+static int tun_routable4( const BYTE* ipaddr4 )
+{
+    if (ipaddr4[0] == 0)                        /* 0.0.0.0/8          */
+        return 0;
+    if (ipaddr4[0] >= 224)                      /* multicast and up   */
+        return 0;
+    return 1;
+}
+
+/* Does a guest IPv4 address need a host route of its own?           */
+static int tun_needs_route4( OSA_GRP* grp, const BYTE* ipaddr4 )
+{
+    if (!tun_routable4( ipaddr4 ))
+        return 0;
+    if (grp->tunpeer4set && memcmp( grp->tunpeer4, ipaddr4, 4 ) == 0)
+        return 0;                       /* (the peer)                  */
+    if (memcmp( ipaddr4, grp->confipaddr4, 4 ) == 0)
+        return 0;                       /* (the host's own address)    */
+    return 1;
+}
+
+/* Is a guest IPv4 address (still) in the table?                     */
+static int tun_registered4( OSA_GRP* grp, const BYTE* ipaddr4 )
+{
+    int i;
+    for (i = 0; i < OSA_MAXIPV4; i++)
+        if (grp->ipaddr4[i].type == IPV4_TYPE_INUSE
+            && memcmp( grp->ipaddr4[i].addr, ipaddr4, 4 ) == 0)
+            return 1;
+    return 0;
+}
+
+/* Add or delete a host route for a guest IPv4 address               */
+static void tun_route4( OSA_GRP* grp, BYTE* ipaddr4, int add )
+{
+#if defined( HAVE_NET_IF_UTUN_H )
+    TUNTAP_SetRoute( grp->ttifname, ipaddr4, 32, add );
+#else
+    char charip4[48];
+    hinet_ntop( AF_INET, ipaddr4, charip4, sizeof(charip4) );
+    if (add)
+        TUNTAP_AddRoute( grp->ttifname, charip4, "255.255.255.255",
+                         NULL, RTF_UP | RTF_HOST );
+    else
+        TUNTAP_DelRoute( grp->ttifname, charip4, "255.255.255.255",
+                         NULL, RTF_HOST );
+#endif
+}
+
+/* Make a guest IPv4 address the TUN's peer                          */
+static void tun_make_peer4( OSA_GRP* grp, BYTE* ipaddr4 )
+{
+    BYTE oldpeer[4];
+    int  hadpeer = grp->tunpeer4set;
+    char charip4[48];
+
+    memcpy( oldpeer, grp->tunpeer4, 4 );
+
+    hinet_ntop( AF_INET, ipaddr4, charip4, sizeof(charip4) );
+#if defined( HAVE_NET_IF_UTUN_H )
+    if (TUNTAP_SetPt2PtAddr( grp->ttifname, grp->ttipaddr, charip4 ) != 0)
+        return;
+#else
+    if (TUNTAP_SetDestAddr( grp->ttifname, charip4 ) != 0)
+        return;
+#endif
+    memcpy( grp->tunpeer4, ipaddr4, 4 );
+    grp->tunpeer4set = 1;
+
+    /* The former peer, if the guest still has it, needs a host route */
+    if (hadpeer && tun_registered4( grp, oldpeer )
+        && tun_needs_route4( grp, oldpeer ))
+        tun_route4( grp, oldpeer, 1 );
+}
+
+/* A guest IPv4 address was registered                               */
+static void tun_register4( OSA_GRP* grp, BYTE* ipaddr4 )
+{
+    if (grp->l2tap || !grp->ttipaddr || !tun_routable4( ipaddr4 )
+        || memcmp( ipaddr4, grp->confipaddr4, 4 ) == 0)
+        return;
+#if defined( QETH_TUN_PROXY )
+    tun_proxy( grp, AF_INET, ipaddr4, 1 );
+#endif
+    if (!grp->tunpeer4set)
+        tun_make_peer4( grp, ipaddr4 );
+    else if (tun_needs_route4( grp, ipaddr4 ))
+        tun_route4( grp, ipaddr4, 1 );
+}
+
+/* A guest IPv4 address was unregistered (and is no longer in the    */
+/* table): remove its host route, or if it was the peer, let another */
+/* of the guest's addresses take its place.                          */
+static void tun_unregister4( OSA_GRP* grp, BYTE* ipaddr4 )
+{
+    int i;
+
+    if (grp->l2tap || !grp->ttipaddr || !tun_routable4( ipaddr4 ))
+        return;
+#if defined( QETH_TUN_PROXY )
+    if (memcmp( ipaddr4, grp->confipaddr4, 4 ) != 0)
+        tun_proxy( grp, AF_INET, ipaddr4, 0 );
+#endif
+    if (!grp->tunpeer4set || memcmp( grp->tunpeer4, ipaddr4, 4 ) != 0)
+    {
+        if (tun_needs_route4( grp, ipaddr4 ))
+            tun_route4( grp, ipaddr4, 0 );
+        return;
+    }
+    grp->tunpeer4set = 0;
+    for (i = 0; i < OSA_MAXIPV4; i++)
+    {
+        if (grp->ipaddr4[i].type == IPV4_TYPE_INUSE
+            && tun_needs_route4( grp, grp->ipaddr4[i].addr ))
+        {
+            /* There's one route per destination: its own host route */
+            /* has to go before it can become the peer.              */
+            tun_route4( grp, grp->ipaddr4[i].addr, 0 );
+            tun_make_peer4( grp, grp->ipaddr4[i].addr );
+            return;
+        }
+    }
+    /* No other address: the TUN keeps the old destination, which    */
+    /* does no harm, as packets for it are no longer passed on.       */
+}
+
+/* All guest IPv4 addresses are about to be unregistered: remove     */
+/* their host routes, so that they don't linger (or clash) when the   */
+/* guest comes back while the TUN is still there.                     */
+static void tun_unregister_all4( OSA_GRP* grp )
+{
+    int i;
+
+    if (grp->l2tap || !grp->ttipaddr)
+        return;
+    for (i = 0; i < OSA_MAXIPV4; i++)
+    {
+        if (grp->ipaddr4[i].type != IPV4_TYPE_INUSE)
+            continue;
+#if defined( QETH_TUN_PROXY )
+        if (tun_routable4( grp->ipaddr4[i].addr )
+            && memcmp( grp->ipaddr4[i].addr, grp->confipaddr4, 4 ) != 0)
+            tun_proxy( grp, AF_INET, grp->ipaddr4[i].addr, 0 );
+#endif
+        if (tun_needs_route4( grp, grp->ipaddr4[i].addr ))
+            tun_route4( grp, grp->ipaddr4[i].addr, 0 );
+    }
+    grp->tunpeer4set = 0;
+}
+#endif // defined( QETH_TUN_PEER4 )
+
 /*-------------------------------------------------------------------*/
 /* Register local IPv4 address                                       */
 /*-------------------------------------------------------------------*/
@@ -683,6 +906,14 @@ char charip4[48];
             // HHC03805 "%1d:%04X %s: %s: Registered guest IP address %s"
             WRMSG(HHC03805, "I", LCSS_DEVNUM, dev->typname, grp->ttifname,
                     charip4 );
+
+#if defined( QETH_TUN_PEER4 )
+            /* The address is registered even if the TUN can't be       */
+            /* configured (the reason has already been reported), so    */
+            /* don't let that look like a full table to the caller.     */
+            tun_register4( grp, ipaddr4 );
+#endif
+
             return 0;
         }
     }
@@ -719,6 +950,9 @@ char charip4[48];
 #endif
             grp->ipaddr4[i].type = IPV4_TYPE_NONE;
             memset(grp->ipaddr4[i].addr, 0, 4);
+#if defined( QETH_TUN_PEER4 )
+            tun_unregister4( grp, ipaddr4 );
+#endif
             hinet_ntop( AF_INET, ipaddr4, charip4, sizeof(charip4) );
             // HHC03807 "%1d:%04X %s: s: Unregister guest IP address %s"
             WRMSG(HHC03807, "I", LCSS_DEVNUM, dev->typname, grp->ttifname,
@@ -742,6 +976,9 @@ char charip4[48];
 static int unregister_all_ipv4(OSA_GRP* grp)
 {
 int i;
+#if defined( QETH_TUN_PEER4 )
+    tun_unregister_all4( grp );
+#endif
     for (i = 0; i < OSA_MAXIPV4; i++)
     {
         grp->ipaddr4[i].type = IPV4_TYPE_NONE;
@@ -750,6 +987,155 @@ int i;
     return 0;
 }
 
+
+#if defined( HERC_TUN_ROUTE6 )
+/*-------------------------------------------------------------------*/
+/* Route a guest's IPv6 addresses into the TUN or utun              */
+/*-------------------------------------------------------------------*/
+/* The host's (ipaddr6) address is assigned to the TUN or utun       */
+/* without a destination: macOS won't change a utun's IPv6           */
+/* destination once set, so a point-to-point peer couldn't follow    */
+/* the guest's addresses. Instead, if ipaddr6 has a prefix length    */
+/* below 128 the whole prefix is routed into the interface when it   */
+/* is created (Linux does that for a TUN by itself), and each guest  */
+/* global unicast address outside that prefix (a VIPA, another HOME  */
+/* address) gets a host route of its own while the guest has it.    */
+/* Link-local and multicast addresses are skipped, as they are       */
+/* reached over the link itself. Layer 3 only: not with tap.         */
+
+/* Is a guest IPv6 address one the host routes through the TUN?      */
+static int tun_routable6( const BYTE* ipaddr6 )
+{
+    static const BYTE unspecified[16] = {0};
+
+    if (ipaddr6[0] == 0xFF)                                 /* ff00::/8   */
+        return 0;
+    if (ipaddr6[0] == 0xFE && (ipaddr6[1] & 0xC0) == 0x80)  /* fe80::/10  */
+        return 0;
+    if (memcmp( ipaddr6, unspecified, 16 ) == 0)            /* ::         */
+        return 0;
+    return 1;
+}
+
+/* The ipaddr6 prefix length, 128 if none was given                   */
+static int tun_pfxlen6( OSA_GRP* grp )
+{
+    int pfxlen = grp->ttpfxlen6 ? atoi( grp->ttpfxlen6 ) : 128;
+    return (pfxlen >= 1 && pfxlen <= 128) ? pfxlen : 128;
+}
+
+/* Is a guest IPv6 address within the ipaddr6 prefix?                */
+static int tun_in_prefix6( OSA_GRP* grp, const BYTE* ipaddr6 )
+{
+    int pfxlen = tun_pfxlen6( grp );
+    int i;
+
+    if (pfxlen >= 128)
+        return 0;
+    for (i = 0; i < 16; i++)
+    {
+        int  bits = pfxlen - i*8;
+        BYTE mask = bits >= 8 ? 0xFF :
+                    bits <= 0 ? 0x00 : (BYTE)(0xFF << (8 - bits));
+        if ((ipaddr6[i] ^ grp->confipaddr6[i]) & mask)
+            return 0;
+    }
+    return 1;
+}
+
+/* Does a guest IPv6 address need a host route of its own?           */
+static int tun_needs_route6( OSA_GRP* grp, const BYTE* ipaddr6 )
+{
+    if (grp->l2tap || !grp->ttipaddr6 || !tun_routable6( ipaddr6 ))
+        return 0;
+    if (memcmp( ipaddr6, grp->confipaddr6, 16 ) == 0)
+        return 0;                       /* (the host's own address)    */
+    if (tun_in_prefix6( grp, ipaddr6 ))
+        return 0;                       /* (the prefix route covers it) */
+    return 1;
+}
+
+/* Proxy NDP: Linux only. macOS can't publish an IPv6 address that is */
+/* routed into a utun ('ndp -s ... proxy' refuses it, and routing it   */
+/* after publishing it replaces the published entry).                  */
+#if defined( QETH_TUN_PROXY ) && !defined( HAVE_NET_IF_UTUN_H )
+  #define QETH_TUN_PROXY6
+
+/* Is a guest IPv6 address published on the host's LAN interface?    */
+static int tun_proxies6( OSA_GRP* grp, const BYTE* ipaddr6 )
+{
+    return grp->ttproxy && !grp->l2tap && grp->ttipaddr6
+        && tun_routable6( ipaddr6 )
+        && memcmp( ipaddr6, grp->confipaddr6, 16 ) != 0;
+}
+#endif
+
+/* A guest IPv6 address was registered                               */
+static void tun_register6( OSA_GRP* grp, BYTE* ipaddr6, char* charip6 )
+{
+    /* Both ends of the link can't have the same address: the host  */
+    /* would keep packets for it, and the guest would drop every    */
+    /* packet from the host as having its own source address.       */
+    if (grp->ttipaddr6 && memcmp( ipaddr6, grp->confipaddr6, 16 ) == 0)
+    {
+        // "Point-to-Point net device %s: guest IPv6 address %s is the same as the host's; not used"
+        WRMSG( HHC05112, "W", grp->ttifname, charip6 );
+        return;
+    }
+#if defined( QETH_TUN_PROXY6 )
+    if (tun_proxies6( grp, ipaddr6 ))
+        tun_proxy( grp, AF_INET6, ipaddr6, 1 );
+#endif
+    if (tun_needs_route6( grp, ipaddr6 ))
+        TUNTAP_SetRoute6( grp->ttifname, ipaddr6, 128, 1 );
+}
+
+/* A guest IPv6 address was unregistered                             */
+static void tun_unregister6( OSA_GRP* grp, BYTE* ipaddr6 )
+{
+#if defined( QETH_TUN_PROXY6 )
+    if (tun_proxies6( grp, ipaddr6 ))
+        tun_proxy( grp, AF_INET6, ipaddr6, 0 );
+#endif
+    if (tun_needs_route6( grp, ipaddr6 ))
+        TUNTAP_SetRoute6( grp->ttifname, ipaddr6, 128, 0 );
+}
+
+/* The guest's IPv6 addresses are all unregistered at once           */
+static void tun_unregister_all6( OSA_GRP* grp )
+{
+    int i;
+
+    for (i = 0; i < OSA_MAXIPV6; i++)
+        if (grp->ipaddr6[i].type == IPV6_TYPE_INUSE)
+            tun_unregister6( grp, grp->ipaddr6[i].addr );
+}
+#endif // defined( HERC_TUN_ROUTE6 )
+
+#if defined( QETH_TUN_PROXY )
+/* Hercules is shutting down: withdraw the guest's published          */
+/* addresses while hercifc is still there (see tun_proxy).            */
+static void tun_proxy_term( void* arg )
+{
+    OSA_GRP* grp = (OSA_GRP*) arg;
+    int      i;
+
+    if (!grp->ttproxy || grp->l2tap)
+        return;
+    if (grp->ttipaddr)
+        for (i = 0; i < OSA_MAXIPV4; i++)
+            if (grp->ipaddr4[i].type == IPV4_TYPE_INUSE
+                && tun_routable4( grp->ipaddr4[i].addr )
+                && memcmp( grp->ipaddr4[i].addr, grp->confipaddr4, 4 ) != 0)
+                TUNTAP_SetProxy( grp->ttproxy, AF_INET, grp->ipaddr4[i].addr, 0 );
+#if defined( QETH_TUN_PROXY6 )
+    for (i = 0; i < OSA_MAXIPV6; i++)
+        if (grp->ipaddr6[i].type == IPV6_TYPE_INUSE
+            && tun_proxies6( grp, grp->ipaddr6[i].addr ))
+            TUNTAP_SetProxy( grp->ttproxy, AF_INET6, grp->ipaddr6[i].addr, 0 );
+#endif
+}
+#endif // defined( QETH_TUN_PROXY )
 
 /*-------------------------------------------------------------------*/
 /* Register local IPv6 address                                       */
@@ -782,6 +1168,9 @@ char charip6[48];
             // HHC03805 "%1d:%04X %s: s: Registered guest IP address %s"
             WRMSG(HHC03805, "I", LCSS_DEVNUM, dev->typname, grp->ttifname,
                     charip6 );
+#if defined( HERC_TUN_ROUTE6 )
+            tun_register6( grp, ipaddr6, charip6 );
+#endif
             return 0;
         }
     }
@@ -811,6 +1200,9 @@ char charip6[48];
         {
             grp->ipaddr6[i].type = IPV6_TYPE_NONE;
             memset(grp->ipaddr6[i].addr, 0, 16);
+#if defined( HERC_TUN_ROUTE6 )
+            tun_unregister6( grp, ipaddr6 );
+#endif
             hinet_ntop( AF_INET6, ipaddr6, charip6, sizeof(charip6) );
             // HHC03807 "%1d:%04X %s: %s: Unregistered guest IP address %s"
             WRMSG(HHC03807, "I", LCSS_DEVNUM, dev->typname, grp->ttifname,
@@ -834,11 +1226,15 @@ char charip6[48];
 static int unregister_all_ipv6(OSA_GRP* grp)
 {
 int i;
+#if defined( HERC_TUN_ROUTE6 )
+    tun_unregister_all6( grp );
+#endif
     for (i = 0; i < OSA_MAXIPV6; i++)
     {
         grp->ipaddr6[i].type = IPV6_TYPE_NONE;
         memset(grp->ipaddr6[i].addr, 0, 16);
     }
+    grp->ra_last = 0;           /* (a new guest gets an RA right away) */
     return 0;
 }
 
@@ -875,32 +1271,74 @@ static int qeth_select (int nfds, fd_set* rdset, struct timeval* tv)
     PTT_QETH_TRACE( "af select", 0,0,0 );
     return rc;
 }
-static int qeth_read_pipe (int fd, BYTE *sig)
+static int qeth_read_pipe (int fd, OSA_PIME* pime)
 {
-    int rc, errnum;
-    PTT_QETH_TRACE( "b4 rdpipe", 0,0,*sig );
-    for (;;) {
-        rc = read_pipe( fd, sig, 1 );
+    char* msg = (char*)pime;
+    int len = 0;
+    int rem = 0;
+    int errnum = 0;
+    int rc;
+    PTT_QETH_TRACE( "b4 rdpipe", 0,0,pime->signal );
+    for (;;)
+    {   /* Start of for(;;) to read first byte */
+        rc = read_pipe( fd, msg, 1 );
         if (rc > 0)
+        {
+            len = pime->length;
+            msg += 1;
+            rem = len - 1;
             break;
+        }
         errnum = HSO_errno;
         if (!QETH_TEMP_PIPE_ERROR( errnum ))
             break;
         sched_yield();
+    }   /* End of for(;;) to read first byte */
+    if (rc > 0)
+    {
+        for (;;)
+        {   /* Start of for(;;) to read remaining byte(s) */
+            rc = read_pipe( fd, msg, rem );
+            if (rc > 0)
+            {
+                msg += rc;
+                rem -= rc;
+                if (rem) continue;
+                rc = len;
+                break;
+            }
+            errnum = HSO_errno;
+            if (!QETH_TEMP_PIPE_ERROR( errnum ))
+                break;
+            sched_yield();
+        }   /* End of for(;;) to read remaining byte(s) */
     }
     if (rc <= 0)
         errno = errnum;
-    PTT_QETH_TRACE( "af rdpipe", 0,0,*sig );
+    PTT_QETH_TRACE( "af rdpipe", 0,rc,pime->signal );
     return rc;
 }
-static int qeth_write_pipe (int fd, BYTE *sig)
+static int qeth_write_pipe (int fd, OSA_PIME* pime)
 {
-    int rc, errnum;
-    PTT_QETH_TRACE( "b4 wrpipe", 0,0,*sig );
-    for (;;) {
-        rc = write_pipe( fd, sig, 1 );
+    char* msg = (char*)pime;
+    int len = pime->length;
+    int wrt = 0;
+    int errnum = 0;
+    int rc;
+
+    PTT_QETH_TRACE( "b4 wrpipe", 0,len,pime->signal );
+    for (;;)
+    {
+        rc = write_pipe( fd, msg, len );
         if (rc > 0)
+        {
+            wrt += rc;
+            msg += rc;
+            len -= rc;
+            if (len) continue;
+            rc = wrt;
             break;
+        }
         errnum = HSO_errno;
         if (!QETH_TEMP_PIPE_ERROR( errnum ))
             break;
@@ -908,7 +1346,7 @@ static int qeth_write_pipe (int fd, BYTE *sig)
     }
     if (rc <= 0)
         errno = errnum;
-    PTT_QETH_TRACE( "af wrpipe", 0,0,*sig );
+    PTT_QETH_TRACE( "af wrpipe", 0,rc,pime->signal );
     return rc;
 }
 
@@ -1045,7 +1483,13 @@ static int qeth_enable_interface (DEVBLK *dev, OSA_GRP *grp)
             | (grp->debugmask ? IFF_DEBUG : 0)
 #endif
             | (grp->promisc ? IFF_PROMISC : 0)
+            /* In l2tap mode the device's own MAC intentionally differs from
+               the emulated OSA MAC, so the TAP needs promiscuous mode to see
+               the frames addressed to it. */
+            | (grp->l2tap ? IFF_PROMISC : 0)
             );
+
+#if !defined( HAVE_NET_IF_UTUN_H )
 
     rc = TUNTAP_SetFlags( grp->ttifname, flags );
     if (rc != 0)
@@ -1054,6 +1498,13 @@ static int qeth_enable_interface (DEVBLK *dev, OSA_GRP *grp)
             "E", "qeth_enable_interface() failed" );
         return rc;
     }
+
+#else
+
+    UNREFERENCED( rc );
+    UNREFERENCED( flags );
+    
+#endif // !defined( HAVE_NET_IF_UTUN_H )    
 
     grp->enabled = 1;
     qeth_report_using( dev, grp );
@@ -1129,7 +1580,7 @@ static int qeth_create_interface (DEVBLK *dev, OSA_GRP *grp)
         0
             | IFF_NO_PI
             | IFF_OSOCK
-            | (grp->l3 ? IFF_TUN : IFF_TAP)
+            | (( grp->l3 && !grp->l2tap ) ? IFF_TUN : IFF_TAP )
         ,
         &grp->ttfd,
         grp->ttifname,
@@ -1148,7 +1599,7 @@ static int qeth_create_interface (DEVBLK *dev, OSA_GRP *grp)
                          dev->devnum,
                          dev->typname,
                          grp->ttifname,
-                         (grp->l3 ? "TUN" : "TAP"));
+                         (( grp->l3 && !grp->l2tap ) ? "TUN" : "TAP"));
 
     /* Set NON-Blocking mode by disabling Blocking mode */
     if ((rc = socket_set_blocking_mode(grp->ttfd,0)) != 0)
@@ -1169,7 +1620,7 @@ static int qeth_create_interface (DEVBLK *dev, OSA_GRP *grp)
         ASSERT( grp->ttmtu );
         ASSERT( grp->uMTU  );
 
-        /* Decrease their requested MTU if neccessary */
+        /* Decrease their requested MTU if necessary */
         if (ttmtu)
         {
             if (uMTU > grp->uMTU)
@@ -1197,6 +1648,11 @@ static int qeth_create_interface (DEVBLK *dev, OSA_GRP *grp)
     /* Make sure the interface has a valid MAC address.      */
     /* TUN's of course don't have MAC addresses, only TAP's. */
     if (grp->tthwaddr) {
+        /* NOTE: in the opt-in l2tap mode the OSA MAC is only used inside
+           the emulated frames; it must NOT be assigned to the TAP device.
+           A bridge keeps a "local" FDB entry for each port's own MAC and
+           would consume the frames addressed to the OSA MAC instead of
+           forwarding them to the TAP, so nothing would ever be received. */
         if (!grp->l3)
         {
             if ((rc = TUNTAP_SetMACAddr( grp->ttifname, grp->tthwaddr )) != 0)
@@ -1218,6 +1674,7 @@ static int qeth_create_interface (DEVBLK *dev, OSA_GRP *grp)
 #if defined( OPTION_W32_CTCI )
         && grp->l3
 #endif
+        && !grp->l2tap
         && grp->ttipaddr
     )
     {
@@ -1228,6 +1685,8 @@ static int qeth_create_interface (DEVBLK *dev, OSA_GRP *grp)
             MSGBUF( buf, "TUNTAP_SetDestAddr(\"%s\") failed", grp->ttipaddr );
             return QERRMSG( dev, grp, errno, "E", buf );
         }
+#elif defined( HAVE_NET_IF_UTUN_H )
+        
 #else /* Linux - and FreeBSD, albeit not very pretty */
         if ((rc = TUNTAP_SetIPAddr( grp->ttifname, grp->ttipaddr )) != 0)
         {
@@ -1244,6 +1703,7 @@ static int qeth_create_interface (DEVBLK *dev, OSA_GRP *grp)
 #if defined( OPTION_W32_CTCI )
        grp->l3 &&
 #endif
+       !grp->l2tap &&
                   grp->ttnetmask)
     {
         if ((rc = TUNTAP_SetNetMask( grp->ttifname, grp->ttnetmask )) != 0)
@@ -1260,13 +1720,30 @@ static int qeth_create_interface (DEVBLK *dev, OSA_GRP *grp)
 #if defined( OPTION_W32_CTCI )
        grp->l3 &&
 #endif
+       !grp->l2tap &&
                   grp->ttipaddr6)
     {
+#if defined( HAVE_NET_IF_UTUN_H )
+        /* macOS utun: the host IPv6 address gets no destination, and    */
+        /* the ipaddr6 prefix is routed into the utun right away; guest  */
+        /* addresses outside it get host routes when the guest registers */
+        /* them (see tun_register6).                                     */
+        if ((rc = TUNTAP_SetUtunIPAddr6( grp->ttifname, grp->ttipaddr6,
+                                         grp->ttpfxlen6 )) != 0)
+        {
+            MSGBUF( buf, "TUNTAP_SetUtunIPAddr6(%s) failed", grp->ttipaddr6 );
+            return QERRMSG( dev, grp, errno, "E", buf );
+        }
+        if (tun_pfxlen6( grp ) < 128)
+            TUNTAP_SetRoute6( grp->ttifname, grp->confipaddr6,
+                              tun_pfxlen6( grp ), 1 );
+#else
         if((rc = TUNTAP_SetIPAddr6(grp->ttifname, grp->ttipaddr6, grp->ttpfxlen6)) != 0)
         {
             MSGBUF( buf, "TUNTAP_SetIPAddr6(%s) failed", grp->ttipaddr6 );
             return QERRMSG( dev, grp, errno, "E", buf );
         }
+#endif // defined( HAVE_NET_IF_UTUN_H )
     }
 #endif /* defined( ENABLE_IPV6 ) */
 
@@ -1585,7 +2062,10 @@ U16 offph;
                         }
 
                         if (was_enabled)
-                            VERIFY( qeth_enable_interface( dev, grp ) == 0);
+                        {
+                            rc = qeth_enable_interface( dev, grp );
+                            VERIFY( rc == 0 );
+                        }
 
                         if (rc != 0)
                         {
@@ -1740,7 +2220,7 @@ U16 offph;
                       FETCH_FW(flags,ipa_sip->data.ip4.flags);
                       /* Note: whether an address is flagged as default */
                       /* or vipa appear to depend on what the guest is, */
-                      /* and how the inferface is defined in the guest. */
+                      /* and how the interface is defined in the guest. */
                       if (0
                           || flags == IPA_SIP_DEFAULT
                           || flags == IPA_SIP_VIPA
@@ -1777,7 +2257,17 @@ U16 offph;
                               if (was_enabled)
                                   VERIFY( qeth_disable_interface( dev, grp ) == 0);
 #endif
+
+#if defined( QETH_TUN_PEER4 )
+                              /* register_ipv4 has configured the TUN   */
+                              /* (see tun_register4); don't mistake its */
+                              /* "already registered" (rc 1) for a      */
+                              /* failure here.                          */
+                              rc = grp->l2tap ? TUNTAP_SetDestAddr( grp->ttifname, ipaddr ) : 0;
+#else
                               rc = TUNTAP_SetDestAddr( grp->ttifname, ipaddr );
+#endif // defined( QETH_TUN_PEER4 )
+
 #if defined( OPTION_W32_CTCI )
                               if (was_enabled)
                                   VERIFY( qeth_enable_interface( dev, grp ) == 0);
@@ -1903,6 +2393,10 @@ U16 offph;
                         strcat( dev->dev_data, ": CMD_0008" );         /* Prepare the contentstring */
                         strcat( dev->dev_data, anoc );                 /* Prepare the contentstring */
                         break;
+                    case IPA_SAS_CMD_ARP_QUERY_STATS:  /* 0x0204 */
+                        strcat( dev->dev_data, ": ARP_QUERY_STATS" );  /* Prepare the contentstring */
+                        strcat( dev->dev_data, anoc );                 /* Prepare the contentstring */
+                        break;
                     default:
                         {
                         char not_supp[12];
@@ -1960,6 +2454,26 @@ U16 offph;
                         STORE_HW(ipa->rc,IPA_RC_OK);
                         break;
 
+                    case IPA_SAS_CMD_ARP_QUERY_STATS:  /* 0x0204 */
+                        /* The guest requests the OSA ARP-processing
+                           statistics. IBM does not document the layout of
+                           the counters block, so the request block is
+                           returned unchanged (len + 4 bytes) with a
+                           successful return code. The subcommand is only
+                           honoured when the opt-in TAP transport is in
+                           use, since that is the only mode in which
+                           Hercules implements the ARP assist; otherwise
+                           the historical behaviour (reject the
+                           subcommand) is preserved. */
+                        if (!grp->l2tap)
+                        {
+                            STORE_HW(ipa->rc,IPA_RC_UNSUPPORTED_SUBCMD);
+                            break;
+                        }
+                        STORE_HW(ipa_sas->hdr.rc,IPA_RC_OK);
+                        STORE_HW(ipa->rc,IPA_RC_OK);
+                        break;
+
                     default:
                     /*  STORE_HW(ipa_sas->hdr.rc,IPA_RC_UNSUPPORTED_SUBCMD);  */
                         STORE_HW(ipa->rc,IPA_RC_UNSUPPORTED_SUBCMD);
@@ -2002,8 +2516,6 @@ U16 offph;
 
             case IPA_CMD_SETRTG:  /* 0xB6 : Set Layer-3 routing information */
                 {
-                BYTE *ipa_rtg = (BYTE*)(ipa+1);
-
                     strcat( dev->dev_data, ": IPA_CMD_SETRTG" );  /* Prepare the contentstring */
                     strcat( dev->dev_data, protoc );              /* Prepare the contentstring */
                     rsp_bhr->content = strdup( dev->dev_data );
@@ -2011,11 +2523,15 @@ U16 offph;
                     /* Display the request MPC_TH etc., maybe. */
                     DBGUPD( dev, 1, req_th, 0, FROM_GUEST, "%s: Request", dev->dev_data );
 
-                    ipa_rtg[0] = 0;
+                    /* Grant the router type asked for (0 none, 1 primary,  */
+                    /* 2 secondary, 3 multicast, ...): the response is a    */
+                    /* copy of the request, so its type byte is echoed. A   */
+                    /* reply of 0 made e.g. z/VM report itself as the       */
+                    /* SECONDARY router although PRIROUTER was configured.  */
                     STORE_HW(ipa->rc,IPA_RC_OK);
                     ipadatasize = 1;
                 }
-                /* end case IPA_CMD_DELIPM:  0xB6 */
+                /* end case IPA_CMD_SETRTG:  0xB6 */
                 break;
 
             case IPA_CMD_DELIP:  /* 0xB7  Delete Layer-3 IP unicast address */
@@ -2292,7 +2808,7 @@ U16 offph;
                     /* Display the request MPC_TH etc., maybe. */
                     DBGUPD( dev, 1, req_th, 0, FROM_GUEST, "%s: Request", dev->dev_data );
 
-                    /* Return the values that the guest wiil use to create   */
+                    /* Return the values that the guest will use to create   */
                     /* the low-order 64-bits of the IPv6 link local address. */
                     memcpy( ip6+0, grp->iMAC, IFHWADDRLEN );
                     ip6[6] = 0xFF;
@@ -2444,7 +2960,7 @@ U16 reqtype;
         iear->resp &= (0xFF - IDX_RSP_RESP_MASK);
         iear->resp |= IDX_RSP_RESP_OK;
         iear->flags = (IDX_RSP_FLAGS_NOPORTREQ + IDX_RSP_FLAGS_40);
-        STORE_FW(iear->token, QTOKEN1);
+        memcpy( iear->token, grp->htissue, MPC_TOKEN_LENGTH );
         STORE_HW(iear->flevel, IDX_RSP_FLEVEL_0201);
         STORE_FW(iear->uclevel, QUCLEVEL);
         dev->qdio.idxstate = MPC_IDX_STATE_ACTIVE;
@@ -2482,7 +2998,7 @@ U16 reqtype;
         iear->resp &= (0xFF - IDX_RSP_RESP_MASK);
         iear->resp |= IDX_RSP_RESP_OK;
         iear->flags = (IDX_RSP_FLAGS_NOPORTREQ + IDX_RSP_FLAGS_40);
-        STORE_FW(iear->token, QTOKEN1);
+        memcpy( iear->token, grp->htissue, MPC_TOKEN_LENGTH );
         STORE_HW(iear->flevel, IDX_RSP_FLEVEL_0201);
         STORE_FW(iear->uclevel, QUCLEVEL);
         dev->qdio.idxstate = MPC_IDX_STATE_ACTIVE;
@@ -2879,6 +3395,209 @@ static QRC write_packet( DEVBLK* dev, OSA_GRP *grp,
 }
 
 
+/*==================== L2/TAP IPv4 ARP engine (opt-in 'l2tap') =====*/
+/* Emulates what a real OSA-Express does in Layer-3 mode: an IP->MAC */
+/* cache plus ARP request/reply on the Ethernet segment.             */
+static QETH_ARP_ENTRY* arp_lookup( OSA_GRP* grp, BYTE* ip )
+{
+    int i;
+    for (i = 0; i < QETH_ARP_MAX; i++)
+        if (grp->arp[i].valid && memcmp(grp->arp[i].ip, ip, 4) == 0)
+            return &grp->arp[i];
+    return NULL;
+}
+
+static void arp_learn( OSA_GRP* grp, BYTE* ip, BYTE* mac )
+{
+    int i, slot = -1;
+    for (i = 0; i < QETH_ARP_MAX; i++)
+    {
+        if (grp->arp[i].valid && memcmp(grp->arp[i].ip, ip, 4) == 0)
+        {
+            memcpy(grp->arp[i].mac, mac, IFHWADDRLEN);
+            return;
+        }
+        if (!grp->arp[i].valid && slot < 0)
+            slot = i;
+    }
+    if (slot < 0) slot = 0;                    /* table full: reuse    */
+    memcpy(grp->arp[slot].ip,  ip,  4);
+    memcpy(grp->arp[slot].mac, mac, IFHWADDRLEN);
+    grp->arp[slot].valid = 1;
+}
+
+static int is_our_ipv4( OSA_GRP* grp, BYTE* ip )
+{
+    int i;
+    if (memcmp(grp->confipaddr4, ip, 4) == 0)
+        return 1;
+    for (i = 0; i < OSA_MAXIPV4; i++)
+        if (grp->ipaddr4[i].type == IPV4_TYPE_INUSE &&
+            memcmp(grp->ipaddr4[i].addr, ip, 4) == 0)
+            return 1;
+    return 0;
+}
+
+/* 224.0.0.1 (all-hosts) is the multicast group a Layer-3 guest relies
+   on in practice; the OSA filters every other group address away.    */
+static int is_all_hosts( BYTE* ip )
+{
+    return (ip[0] == 224 && ip[1] == 0 && ip[2] == 0 && ip[3] == 1);
+}
+
+static int l2_is_for_us( OSA_GRP* grp, BYTE* mac )
+{
+    BYTE hw[IFHWADDRLEN];
+    if (mac[0] & 0x01)                         /* broadcast/multicast  */
+        return 1;
+    if (memcmp(mac, grp->iMAC, IFHWADDRLEN) == 0)
+        return 1;
+    /* Accept the OSA MAC configured in the .cnf, independent of the
+       tap's kernel MAC, which may not be settable in every build. */
+    if (grp->tthwaddr && ParseMAC( grp->tthwaddr, hw ) == 0 &&
+        memcmp(mac, hw, IFHWADDRLEN) == 0)
+        return 1;
+    /* Also accept any MAC registered by the guest (e.g. SETVMAC). */
+    return validate_mac( mac, MAC_TYPE_ANY, grp ) ? 1 : 0;
+}
+
+static void arp_build_request( DEVBLK* dev, OSA_GRP* grp, BYTE* tgt_ip )
+{
+    BYTE frame[64];
+    ETHFRM* e = (ETHFRM*)frame;
+    BYTE* a = e->bData;
+    memset( frame, 0, sizeof(frame) );
+    memset( e->bDestMAC, 0xFF, IFHWADDRLEN );
+    memcpy( e->bSrcMAC, grp->iMAC, IFHWADDRLEN );
+    STORE_HW( e->hwEthernetType, ETH_TYPE_ARP );
+    a[0] = 0x00; a[1] = 0x01;                  /* htype Ethernet       */
+    a[2] = 0x08; a[3] = 0x00;                  /* ptype IPv4           */
+    a[4] = 6;    a[5] = 4;
+    a[6] = 0x00; a[7] = 0x01;                  /* oper = request       */
+    memcpy( a+8,  grp->iMAC, IFHWADDRLEN );    /* sha                  */
+    memcpy( a+14, grp->confipaddr4, 4 );       /* spa = our IP         */
+    memset( a+18, 0, IFHWADDRLEN );            /* tha = 0              */
+    memcpy( a+24, tgt_ip, 4 );                 /* tpa = target         */
+    write_packet( dev, grp, frame, (int)sizeof(ETHFRM) + 28 );
+}
+
+static void arp_send_reply( DEVBLK* dev, OSA_GRP* grp, ETHFRM* eth )
+{
+    BYTE frame[64];
+    ETHFRM* r = (ETHFRM*)frame;
+    BYTE* a  = eth->bData;
+    BYTE* ra = r->bData;
+    memset( frame, 0, sizeof(frame) );
+    memcpy( r->bDestMAC, a+8, IFHWADDRLEN );   /* requester MAC        */
+    memcpy( r->bSrcMAC,  grp->iMAC, IFHWADDRLEN );
+    STORE_HW( r->hwEthernetType, ETH_TYPE_ARP );
+    ra[0] = 0x00; ra[1] = 0x01;                /* htype Ethernet       */
+    ra[2] = 0x08; ra[3] = 0x00;                /* ptype IPv4           */
+    ra[4] = 6;    ra[5] = 4;
+    ra[6] = 0x00; ra[7] = 0x02;                /* oper = reply         */
+    memcpy( ra+8,  grp->iMAC, IFHWADDRLEN );   /* sha = we             */
+    memcpy( ra+14, a+24, 4 );                  /* spa = our IP asked   */
+    memcpy( ra+18, a+8,  IFHWADDRLEN );        /* tha = requester      */
+    memcpy( ra+24, a+14, 4 );                  /* tpa = requester IP   */
+    write_packet( dev, grp, frame, (int)sizeof(ETHFRM) + 28 );
+}
+
+/* Queue an IP packet while its next-hop MAC is being resolved.
+   Returns 1 when the packet was queued for a new next-hop (the caller
+   must send an ARP request), 2 when the next-hop is already pending and
+   another ARP request should be issued, and 0 when the packet had to be
+   dropped (buffer allocation failure or retry limit reached and the
+   previous entry lost).  The queue is bounded and evicts the oldest
+   entry when full, so a next-hop that never answers can neither lock
+   the queue nor leak its buffers. */
+static int arp_queue_packet( OSA_GRP* grp, BYTE* nh, BYTE* ip, int len )
+{
+    int i, slot = -1, oldest = -1;
+    U32 oldest_seq = 0;
+
+    for (i = 0; i < QETH_ARP_PEND_MAX; i++)
+    {
+        if (grp->arppend[i].ip && memcmp( grp->arppend[i].nh, nh, 4 ) == 0)
+        {
+            if (grp->arppend[i].tries < QETH_ARP_RETRY_MAX)
+            {
+                grp->arppend[i].tries++;
+                return 2;                      /* pending: repeat the ARP */
+            }
+            slot = i;                          /* retries exhausted: reuse */
+            break;
+        }
+    }
+
+    if (slot < 0)
+    {
+        for (i = 0; i < QETH_ARP_PEND_MAX; i++)
+        {
+            if (!grp->arppend[i].ip)
+            {
+                slot = i;
+                break;
+            }
+            if (oldest < 0 || grp->arppend[i].seq < oldest_seq)
+            {
+                oldest = i;
+                oldest_seq = grp->arppend[i].seq;
+            }
+        }
+        if (slot < 0)
+            slot = oldest;                     /* queue full: evict oldest */
+    }
+
+    free( grp->arppend[slot].ip );             /* (may be NULL)            */
+    grp->arppend[slot].ip = (BYTE*) malloc( len );
+    if (!grp->arppend[slot].ip)
+    {
+        grp->arppend[slot].len   = 0;
+        grp->arppend[slot].tries = 0;
+        return 0;
+    }
+    memcpy( grp->arppend[slot].ip, ip, len );
+    memcpy( grp->arppend[slot].nh, nh, 4 );
+    grp->arppend[slot].len   = len;
+    grp->arppend[slot].tries = 0;
+    grp->arppend[slot].seq   = ++grp->arpseq;
+    return 1;
+}
+
+/* Resend buffered packets for a next-hop whose MAC was just learned.  */
+static void arp_flush_pending( DEVBLK* dev, OSA_GRP* grp, BYTE* ip )
+{
+    int i;
+    for (i = 0; i < QETH_ARP_PEND_MAX; i++)
+    {
+        QETH_ARP_ENTRY* ae;
+        if (!grp->arppend[i].ip)
+            continue;
+        if (memcmp( grp->arppend[i].nh, ip, 4 ) != 0)
+            continue;
+        ae = arp_lookup( grp, ip );
+        if (ae)
+        {
+            BYTE  frame[1600];
+            int   flen = (int)sizeof(ETHFRM) + grp->arppend[i].len;
+            ETHFRM *fr = (ETHFRM*)frame;
+            if (flen <= (int)sizeof(frame))
+            {
+                memcpy( fr->bDestMAC, ae->mac, IFHWADDRLEN );
+                memcpy( fr->bSrcMAC,  grp->iMAC, IFHWADDRLEN );
+                STORE_HW( fr->hwEthernetType, ETH_TYPE_IP );
+                memcpy( fr->bData, grp->arppend[i].ip, grp->arppend[i].len );
+                write_packet( dev, grp, frame, flen );
+            }
+        }
+        free( grp->arppend[i].ip );
+        grp->arppend[i].ip    = NULL;
+        grp->arppend[i].len   = 0;
+        grp->arppend[i].tries = 0;
+    }
+}
+
+
 /*-------------------------------------------------------------------*/
 /* Copy data fragment into OSA queue buffer storage.                 */
 /* Uses the entries from the passed Storage Block Address List to    */
@@ -2971,7 +3690,7 @@ static QRC copy_fragment_to_storage( DEVBLK* dev, QDIO_SBAL *sbal,
 /*-------------------------------------------------------------------*/
 static QRC copy_storage_fragments( DEVBLK* dev, OSA_GRP *grp,
                                    QDIO_SBAL *sbal, BYTE sbalk,
-                                   int* sb, BYTE* sbsrc, U32 sblen )
+                                   int ssb, int* sb, BYTE* sbsrc, U32 sblen )
 {
     U64 sba;                            /* Storage Block Address     */
     BYTE *dst;                          /* Destination address       */
@@ -3007,8 +3726,26 @@ static QRC copy_storage_fragments( DEVBLK* dev, OSA_GRP *grp,
             if (*sb >= (QMAXSTBK-1))
                 return SBALE_ERROR( QRC_ENOSPC, dev,sbal,sbalk,*sb);
             *sb = *sb + 1;
+
+            /* Retrieve the next storage block address and length */
             FETCH_DW( sba,   sbal->sbale[*sb].addr   );
             FETCH_FW( sblen, sbal->sbale[*sb].length );
+
+            /* Trace the output sbale, if necessary */
+            if (grp->debugmask & DBGQETHSBALE)
+            {
+        /*  QDIO_SBALE* sbale = &sbal->sbale[*sb];  */
+                DBGTRC( dev, "Output SBALE(%d-%d): Flags %02X-%02X-%02X-%02X: Data size %d (0x%04X) bytes",
+                    ssb, *sb,
+                    sbal->sbale[*sb].flags[0],
+                    sbal->sbale[*sb].flags[1],
+                    sbal->sbale[*sb].flags[2],
+                    sbal->sbale[*sb].flags[3],
+                    sblen, sblen );
+            /*  net_data_trace( dev, (BYTE*)sbale, sizeof(QDIO_SBALE), FROM_GUEST, 'D', "SBALE ", 0 );  */
+            }
+
+            /* Check the length and the key of the storage slock */
             if (!sblen)
                 return SBALE_ERROR( QRC_EZEROBLK, dev,sbal,sbalk,*sb);
             if (STORCHK( sba, sblen-1, sbalk, STORKEY_CHANGE, dev))
@@ -3016,6 +3753,22 @@ static QRC copy_storage_fragments( DEVBLK* dev, OSA_GRP *grp,
 
             /* Point to new data source */
             sbsrc = (BYTE*)(dev->mainstor + sba);
+
+            /* Debugging */
+            if (grp->debugmask & DBGQETHDATA)
+            {
+            int iTraceLen = sblen;
+              // HHC00981 "%1d:%04X %s: Accept data of size %d bytes from guest"
+              WRMSG(HHC00981, "D", LCSS_DEVNUM, dev->typname, iTraceLen);
+              if (iTraceLen > 256)
+              {
+                iTraceLen = 256;
+                // HHC00980 "%1d:%04X %s: Data of size %d bytes displayed, data of size %d bytes not displayed"
+                WRMSG(HHC00980, "D", LCSS_DEVNUM, dev->typname,
+                                     iTraceLen, (sblen - iTraceLen) );
+              }
+              net_data_trace( dev, sbsrc, iTraceLen, FROM_GUEST, 'D', "data", 0 );
+            }
         }
 
         /* Copying packet/frame to device from this storage block */
@@ -3072,16 +3825,23 @@ static QRC copy_packet_to_storage( DEVBLK* dev, OSA_GRP *grp,
     STORE_FW( sbal->sbale[sb].flags,     0   );
     SET_SBALE_FRAG( sbal->sbale[sb].flags[0], frag0 );
 
-    /* Dump the SBALE's we consumed */
+    /* Trace the input SBALE's we consumed */
     if (grp->debugmask & DBGQETHSBALE)
     {
         int  i;
         for (i=ssb; i <= sb; i++)
         {
+    /*  QDIO_SBALE* sbale = &sbal->sbale[i];  */
             FETCH_FW( sbrem, sbal->sbale[i].length );
             frag0 = sbal->sbale[i].flags[0];
-            DBGTRC( dev, "Input SBALE(%d): flag: %02X Len: %04X (%d)",
-                i, frag0, sbrem, sbrem );
+            DBGTRC( dev, "Input SBALE(%d): Flags %02X-%02X-%02X-%02X: Data size %d (0x%04X) bytes",
+                i,
+                sbal->sbale[i].flags[0],
+                sbal->sbale[i].flags[1],
+                sbal->sbale[i].flags[2],
+                sbal->sbale[i].flags[3],
+                sbrem, sbrem );
+        /*  net_data_trace( dev, (BYTE*)sbale, sizeof(QDIO_SBALE), TO_GUEST, 'D', "SBALE ", 0 );  */
         }
     }
 
@@ -3182,6 +3942,8 @@ static QRC read_L3_packets( DEVBLK* dev, OSA_GRP *grp,
     BYTE udp = 17;
     int sb = 0;     /* Start with Storage Block zero */
     int   iPktVer;
+    int   iPktLen;
+    U16   uPayLen;
     char  cPktType[8];
 
     do
@@ -3189,6 +3951,61 @@ static QRC read_L3_packets( DEVBLK* dev, OSA_GRP *grp,
         /* Read another packet into the device buffer */
         if ((qrc = read_packet( dev, grp )) != 0)
             return qrc; /*(probably EOF)*/
+
+        if (grp->l2tap)
+        {
+            ETHFRM *eth = (ETHFRM*)dev->buf;
+            U16 et;
+            FETCH_HW( et, eth->hwEthernetType );
+            if (et == ETH_TYPE_ARP)
+            {
+                BYTE *a = eth->bData;
+                U16 oper = (U16)(((U16)a[6] << 8) | a[7]);
+                if (oper == 0x0002)                        /* reply   */
+                {
+                    arp_learn( grp, a+14, a+8 );           /* spa -> sha (our TX cache) */
+                    arp_flush_pending( dev, grp, a+14 );   /* resend queued packets */
+                }
+                else if (oper == 0x0001)                   /* request */
+                {
+                    if (is_our_ipv4( grp, a+24 ))
+                        arp_send_reply( dev, grp, eth );
+                }
+                /* With the IP assist active the OSA consumes ARP
+                   internally; ARP frames are never passed to a Layer-3
+                   guest (it has no use for them, and passing them up is
+                   counted as an inbound error). */
+                continue;
+            }
+            else if (et == ETH_TYPE_IP)
+            {
+                IP4FRM *ip4;
+                if (!l2_is_for_us( grp, eth->bDestMAC ))
+                    continue;
+                /* Emulate the OSA ingress filtering: a Layer-3 guest only
+                   sees frames for its own unicast addresses plus the
+                   multicast groups it registered (224.0.0.1 in practice).
+                   Other group/broadcast traffic belongs to the segment,
+                   not to the guest. */
+                if (eth->bDestMAC[0] & 0x01)
+                {
+                    ip4 = (IP4FRM*)eth->bData;
+                    if (!is_all_hosts( (BYTE*)&ip4->lDstIP ))
+                    {
+                        dev->qdio.dropcnt++;
+                        continue;
+                    }
+                }
+                /* Learn the sender (IP -> MAC) so replies to this host
+                   can be framed immediately (covers newly-seen peers). */
+                ip4 = (IP4FRM*)eth->bData;
+                arp_learn( grp, (BYTE*)&ip4->lSrcIP, eth->bSrcMAC );
+                dev->buflen -= (int)sizeof(ETHFRM);
+                memmove( dev->buf, dev->buf + sizeof(ETHFRM), dev->buflen );
+            }
+            else
+                continue;
+        }
 
         /* Build the Layer 3 OSA header */
         memset( &o3hdr, 0, sizeof( OSA_HDR3 ));
@@ -3204,6 +4021,29 @@ static QRC read_L3_packets( DEVBLK* dev, OSA_GRP *grp,
         {
             ip4 = (IP4FRM*)dev->buf;
             STRLCPY( cPktType, " IPv4" );
+            if (dev->buflen < (int)sizeof(IP4FRM))     // Size of a minimal IPv4 header
+                return QRC_EPKEOF;                     // Not our packet
+            FETCH_HW( uPayLen, ip4->hwTotalLength );   // Get the IPv4 packet length.
+            iPktLen = uPayLen;
+            if (iPktLen == dev->buflen)
+            {
+                // The packet length is equal to the read length.
+            }
+            else if (iPktLen < dev->buflen)
+            {
+                // The packet length is less than the read length, i.e. a complete packet
+                // with trailing who knows what has been received from the tun interface.
+                // This happens very, very infrequently.
+                dev->buflen = iPktLen;                     // Use the packet header length
+                STORE_HW( o3hdr.length, dev->buflen );
+            }
+            else
+            {
+                // The packet length is greater than the read length, i.e. an incomplete
+                // packet has been received from the tun interface.
+                // This has probably never happened, but ...
+                return QRC_EPKEOF;  /* Not our packet */
+            }
             memcpy( &o3hdr.dest_addr[12], &ip4->lDstIP, 4 );
             memcpy( o3hdr.in_cksum, ip4->hwChecksum, 2 );
             o3hdr.flags = l3_cast_type_ipv4( &o3hdr.dest_addr[12], grp );
@@ -3215,6 +4055,29 @@ static QRC read_L3_packets( DEVBLK* dev, OSA_GRP *grp,
         {
             ip6 = (IP6FRM*)dev->buf;
             STRLCPY( cPktType, " IPv6" );
+            if (dev->buflen < (int)sizeof(IP6FRM))     // Size of an IPv6 header
+                return QRC_EPKEOF;                     // Not our packet
+            FETCH_HW( uPayLen, ip6->bPayloadLength );  // Get the IPv6 payload length.
+            iPktLen = sizeof(IP6FRM) + uPayLen;        // Calculate the IPv6 packet length.
+            if (iPktLen == dev->buflen)
+            {
+                // The packet length is equal to the read length.
+            }
+            else if (iPktLen < dev->buflen)
+            {
+                // The packet length is less than the read length, i.e. a complete packet
+                // with trailing who knows what has been received from the tun interface.
+                // This has never been seen to happen, but ...
+                dev->buflen = iPktLen;                 // Use the packet length
+                STORE_HW( o3hdr.length, dev->buflen );
+            }
+            else
+            {
+                // The packet length is greater than the read length, i.e. an incomplete
+                // packet has been received from the tun interface.
+                // This has probably never happened, but ...
+                return QRC_EPKEOF;                     // Not our packet
+            }
             memcpy( o3hdr.dest_addr, ip6->bDstAddr, 16 );
             o3hdr.flags = l3_cast_type_ipv6( o3hdr.dest_addr, grp );
             if (o3hdr.flags == HDR3_FLAGS_NOTFORUS)
@@ -3235,7 +4098,7 @@ static QRC read_L3_packets( DEVBLK* dev, OSA_GRP *grp,
             // HHC00913 "%1d:%04X %s: Receive%s packet of size %d bytes from device %s"
             WRMSG(HHC00913, "D", LCSS_DEVNUM, dev->typname,
                             cPktType, dev->buflen, grp->ttifname );
-/*          net_data_trace( dev, (BYTE*)&o3hdr, sizeof(o3hdr), TO_GUEST, 'D', "L3 hdr", 0 );        */
+        /*  net_data_trace( dev, (BYTE*)&o3hdr, sizeof(o3hdr), TO_GUEST, 'D', "L3 hdr", 0 );  */
             net_data_trace( dev, dev->buf, dev->buflen, TO_GUEST, 'D', "Packet", 0 );
         }
 
@@ -3328,7 +4191,7 @@ static QRC read_l3r_buffers( DEVBLK* dev, OSA_GRP *grp,
                 // HHC00913 "%1d:%04X %s: Receive%s packet of size %d bytes from device %s"
                 WRMSG(HHC00913, "D", LCSS_DEVNUM, dev->typname,
                                 cPktType, datalen, "layer 3 response" );
-/*              net_data_trace( dev, (BYTE*)&o3hdr, sizeof(o3hdr), TO_GUEST, 'D', "L3 hdr", 0 );    */
+            /*  net_data_trace( dev, (BYTE*)&o3hdr, sizeof(o3hdr), TO_GUEST, 'D', "L3 hdr", 0 );  */
                 net_data_trace( dev, bufdata, datalen, TO_GUEST, 'D', "Packet", 0 );
             }
 
@@ -3380,7 +4243,6 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
     ETHFRM* eth;                        /* Ethernet frame header     */
     U16  hwEthernetType;
     int iPktVer;
-    int iTraceLen;
     char cPktType[8];
 
 
@@ -3391,21 +4253,37 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
         /* Save starting Storage Block number */
         ssb = sb;
 
-        /* Retrieve the (next) Storage Block and check its key */
+        /* Retrieve the (next) Storage Block address and length */
         FETCH_DW( sba,   sbal->sbale[sb].addr   );
         FETCH_FW( sblen, sbal->sbale[sb].length );
+
+        /* Get pointer to OSA header */
+        hdr = (BYTE*)(dev->mainstor + sba);
+
+        /* Trace the output sbale, if necessary */
+        if (grp->debugmask & DBGQETHSBALE)
+        {
+    /*  QDIO_SBALE* sbale = &sbal->sbale[sb];  */
+            DBGTRC( dev, "Output SBALE(%d-%d): Flags %02X-%02X-%02X-%02X: Data size %d (0x%04X) bytes",
+                ssb, sb,
+                sbal->sbale[sb].flags[0],
+                sbal->sbale[sb].flags[1],
+                sbal->sbale[sb].flags[2],
+                sbal->sbale[sb].flags[3],
+                sblen, sblen );
+        /*  net_data_trace( dev, (BYTE*)sbale, sizeof(QDIO_SBALE), FROM_GUEST, 'D', "SBALE ", 0 );  */
+        }
+
+        /* Check the length and the key of the Storage Block */
         if (!sblen)
             return SBALE_ERROR( QRC_EZEROBLK, dev,sbal,sbalk,sb);
         if (STORCHK( sba, sblen-1, sbalk, STORKEY_REF, dev ))
             return SBALE_ERROR( QRC_ESTORCHK, dev,sbal,sbalk,sb);
 
-        /* Get pointer to OSA header */
-        hdr = (BYTE*)(dev->mainstor + sba);
-
         /* Verify Block is long enough to hold the full OSA header.
            FIXME: there is nothing in the specs that requires the
            header to not span multiple Storage Blocks so we should
-           should probably support it, but at the moment we do not. */
+           probably support it, but at the moment we do not. */
         if (sblen < max(sizeof(OSA_HDR2),sizeof(OSA_HDR3)))
             WRMSG( HHC03983, "W", LCSS_DEVNUM,
                 dev->typname, "** FIXME ** OSA_HDR spans multiple storage blocks." );
@@ -3413,8 +4291,7 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
         /* Debugging */
         if (grp->debugmask & DBGQETHDATA)
         {
-          iTraceLen = sblen;
-
+        int iTraceLen = sblen;
           // HHC00981 "%1d:%04X %s: Accept data of size %d bytes from guest"
           WRMSG(HHC00981, "D", LCSS_DEVNUM, dev->typname, iTraceLen);
           if (iTraceLen > 256)
@@ -3424,7 +4301,7 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
             WRMSG(HHC00980, "D", LCSS_DEVNUM, dev->typname,
                                  iTraceLen, (sblen - iTraceLen) );
           }
-          net_data_trace( dev, hdr, iTraceLen, FROM_GUEST, 'D', "data", 0 );
+          net_data_trace( dev, hdr, iTraceLen, FROM_GUEST, 'D', "Data  ", 0 );
         }
 
         /* Determine if Layer 2 Ethernet frame or Layer 3 IP packet */
@@ -3458,7 +4335,6 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
             return SBALE_ERROR( QRC_EPKTYP, dev,sbal,sbalk,sb);
         }
 
-
         /* Make sure the packet/frame fits in the device buffer */
         if (pktlen > dev->bufsize)
             return SBALE_ERROR( QRC_EPKSIZ, dev,sbal,sbalk,sb);
@@ -3469,16 +4345,15 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
         dev->buflen = 0;
 
         if ((qrc = copy_storage_fragments( dev, grp, sbal, sbalk,
-                                           &sb, pkt, sblen )) < 0)
+                                           ssb, &sb, pkt, sblen )) < 0)
             return qrc;
 
         /* Save ending flag */
         flag0 = sbal->sbale[sb].flags[0];
 
-        /* Trace the pack/frame if debugging is enabled */
-        if (grp->debugmask & DBGQETHSBALE)
-            DBGTRC( dev, "Output SBALE(%d-%d): Len: %04X (%d)",
-                ssb, sb, dev->buflen, dev->buflen );
+        /* The packet/frame has been copied from the one or more SBALE */
+        /* fragments to dev->buf (the device buffer), and the length   */
+        /* of the packet/frame has been placed in dev->buflen.         */
 
         /* Initialize packet pointer and packet length */
         pkt    = dev->buf;
@@ -3486,7 +4361,7 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
 
         /* I know the following looks pretty weird but it seems to be         */
         /* necessary when using IPv6 over layer 3. IPv6 uses ICMPv6 Neighbor  */
-        /* Solicitation (NS) & Neighbor Advertisment (NA) to determine the    */
+        /* Solicitation (NS) & Neighbor Advertisement (NA) to determine the   */
         /* link layer address (i.e. Ethernet MAC) for an IPv6 address. When   */
         /* the guest sends out a NS, this function sends the packet over the  */
         /* tun to the host, whereupon the host duly ignores the packet. Hence */
@@ -3500,7 +4375,7 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
         /*                                                                    */
         /* Originally the whole of this section was surrounded by             */
         /* '#if defined(ENABLE_IPV6)'/'#endif'. However, implementing zLinux  */
-        /* layer 3 support showed that zLinux emmitted IPv4 ARP frames, which */
+        /* layer 3 support showed that zLinux emitted IPv4 ARP frames, which  */
         /* if sent to the tun interface upset the tun. Subsequent exposure to */
         /* layer 3 VSWITCH prompted a revamp to make checks less specific.    */
         /*                                                                    */
@@ -3518,14 +4393,22 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
                     /* It probably is an L2 Ethernet Frame! */
                     if (hwEthernetType != ETH_TYPE_IP)
                     {
+                        if (grp->l2tap)
+                        {
+                            /* TAP transport: forward the guest's L2 frame
+                               (typically ARP) straight onto the LAN instead
+                               of dropping it. */
+                            qrc = write_packet( dev, grp, pkt, pktlen );
+                            continue;
+                        }
                         /* Can't write L2 Ethernet frame to L3 tun device! */
                         dev->qdio.dropcnt++;
                         if (grp->debugmask & DBGQETHDROP)
                         {
+                        int iTraceLen = pktlen;
                             // "%1d:%04X %s: %s: Output dropped: %s"
                             WRMSG( HHC03811, "W", LCSS_DEVNUM,
                                 dev->typname, grp->ttifname, "L2 frame on tun device" );
-                            iTraceLen = pktlen;
                             if (iTraceLen > 128)
                             {
                               iTraceLen = 128;
@@ -3533,7 +4416,7 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
                               WRMSG(HHC00980, "D", LCSS_DEVNUM, dev->typname,
                                                    iTraceLen, (pktlen - iTraceLen) );
                             }
-                            net_data_trace( dev, pkt, iTraceLen, FROM_GUEST, 'D', "drop", 0 );
+                            net_data_trace( dev, pkt, iTraceLen, FROM_GUEST, 'D', "Drop  ", 0 );
                         }
                         continue; /* (don't write this, probably ARP, packet) */
                     }
@@ -3586,22 +4469,85 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
         }
 
         /* Write the packet */
-        qrc = write_packet( dev, grp, pkt, pktlen );
+        if (grp->l2tap && hdr_id == HDR_ID_LAYER3 && pktlen >= 20
+            && (pkt[0] & 0xF0) == 0x40)                    /* IPv4 only */
+        {
+            IP4FRM* ip4 = (IP4FRM*)pkt;
+            BYTE*   dip = (BYTE*)&ip4->lDstIP;             /* final destination   */
+            BYTE*   nh  = dip;                             /* link-layer next hop */
+            QETH_ARP_ENTRY* ae;
+            int     i, onlink = 1;
+
+            /* On-link test against the guest address/prefix; off-link
+               traffic is framed to the configured gateway instead.    */
+            for (i = 0; i < 4; i++)
+            {
+                if ((dip[i] & grp->confpfxmask4[i]) !=
+                    (grp->confipaddr4[i] & grp->confpfxmask4[i]))
+                { onlink = 0; break; }
+            }
+            if (!onlink &&
+                (grp->confgateway4[0] | grp->confgateway4[1] |
+                 grp->confgateway4[2] | grp->confgateway4[3]))
+                nh = grp->confgateway4;
+
+            ae = arp_lookup( grp, nh );
+            if (!ae)
+            {
+                /* 1 = newly queued, 2 = still pending (send another
+                   request), 0 = dropped (no buffer / retries spent). */
+                int qr = arp_queue_packet( grp, nh, pkt, pktlen );
+                if (qr)
+                    arp_build_request( dev, grp, nh );
+                if (qr != 1)
+                    dev->qdio.dropcnt++;
+                qrc = QRC_SUCCESS;
+            }
+            else
+            {
+                BYTE  frame[1600];
+                int   flen = (int)sizeof(ETHFRM) + pktlen;
+                ETHFRM *fr = (ETHFRM*)frame;
+                if (flen <= (int)sizeof(frame))
+                {
+                    memcpy( fr->bDestMAC, ae->mac, IFHWADDRLEN ); /* gw MAC if off-link */
+                    memcpy( fr->bSrcMAC,  grp->iMAC, IFHWADDRLEN );
+                    STORE_HW( fr->hwEthernetType, ETH_TYPE_IP );
+                    memcpy( fr->bData, pkt, pktlen );            /* IP dst stays final */
+                    qrc = write_packet( dev, grp, frame, flen );
+                }
+                else { dev->qdio.dropcnt++; qrc = QRC_SUCCESS; }
+            }
+        }
+        else if (grp->l2tap && hdr_id == HDR_ID_LAYER3)
+        {
+            dev->qdio.dropcnt++; qrc = QRC_SUCCESS;         /* non-IPv4: Stage 3 */
+        }
+#if defined( HAVE_NET_IF_UTUN_H ) && defined( ENABLE_IPV6 )
+        /* macOS utun: the guest's neighbor discovery and multicast  */
+        /* listener messages are for the emulated OSA, which acts as */
+        /* the guest's router (see process_l3_icmpv6_packet). The    */
+        /* host's point-to-point utun neither needs nor should see   */
+        /* them: it would e.g. answer a NS with a second NA.         */
+        else if (grp->l3 && is_ndp_or_mld( pkt, pktlen ))
+        {
+            if (grp->debugmask & DBGQETHPACKET)
+                DBGTRC( dev, "ICMPv6 type %u handled by the OSA, not sent to %s",
+                    (unsigned) locate_icmpv6( (IP6FRM*)pkt, pktlen, NULL )[0],
+                    grp->ttifname );
+            qrc = QRC_SUCCESS;
+        }
+#endif
+        else
+            qrc = write_packet( dev, grp, pkt, pktlen );
 
 #if defined( ENABLE_IPV6 )
 
         /* Layer 3 mode? */
-        if (grp->l3)
+        if (grp->l3 && pktlen >= (int)sizeof(IP6FRM)
+            && ((pkt[0] & 0xF0) >> 4) == 6)
         {
-            if ((iPktVer = ((pkt[0] & 0xF0) >> 4)) == 6)
-            {
-                IP6FRM* ip6;
-                BYTE    icmpv6 = 58;  /* = 0x3A */
-                ip6 = (IP6FRM*) pkt;
-
-                if (ip6->bNextHeader == icmpv6)
-                    process_l3_icmpv6_packet( dev, grp, ip6 );
-            }
+            process_l3_icmpv6_packet( dev, grp, (IP6FRM*)pkt, pktlen );
         }
 #endif /* defined( ENABLE_IPV6 ) */
 
@@ -3629,15 +4575,23 @@ static QRC write_buffered_packets( DEVBLK* dev, OSA_GRP *grp,
 static void process_input_queues( DEVBLK *dev )
 {
 OSA_GRP *grp = (OSA_GRP*)dev->group->grp_data;
+U32 qmask = dev->qdio.i_qmask;          /* Queue mask                */
 int sqn = dev->qdio.i_qpos;             /* Starting queue number     */
 int mq = dev->qdio.i_qcnt;              /* Maximum number of queues  */
 int qn = sqn;                           /* Working queue number      */
 int did_read = 0;                       /* Indicates some data read  */
 
     PTT_QETH_TRACE( "prinq entr", 0,0,0 );
+
+    if (dev->qdio.i_qsiga)
+    {
+        qmask = dev->qdio.i_qsiga;
+        dev->qdio.i_qsiga = 0;
+    }
+
     do
     {
-        if(dev->qdio.i_qmask & (0x80000000 >> qn))
+        if(qmask & (0x80000000 >> qn))
         {
         QDIO_SLSB *slsb = (QDIO_SLSB*)(dev->mainstor + dev->qdio.i_slsbla[qn]);
         int sbn = dev->qdio.i_bpos[qn]; /* Starting buffer number    */
@@ -3722,7 +4676,7 @@ int did_read = 0;                       /* Indicates some data read  */
             }
             while ((dev->qdio.i_bpos[qn] = bn) != sbn);
 
-        } /* end if(dev->qdio.i_qmask & (0x80000000 >> qn)) */
+        } /* end if(qmask & (0x80000000 >> qn)) */
 
         /* Go on to the next queue... */
         if(++qn >= mq)
@@ -3747,7 +4701,7 @@ int did_read = 0;                       /* Indicates some data read  */
         if (packet_len)
         {
             dev->qdio.dropcnt++;
-            PTT_QETH_TRACE( "*prcinq drop", dev->qdio.i_qmask, 0, 0 );
+            PTT_QETH_TRACE( "*prcinq drop", qmask, 0, 0 );
             if (grp->debugmask & DBGQETHDROP)
             {
                 // "%1d:%04X %s: %s: Input dropped: %s"
@@ -3759,6 +4713,7 @@ int did_read = 0;                       /* Indicates some data read  */
         /* Wake up the program so it can process its queues */
         grp->iqPCI = TRUE;
     }
+
     PTT_QETH_TRACE( "prinq exit", 0,0,0 );
 }
 /* end process_input_queues */
@@ -3766,19 +4721,30 @@ int did_read = 0;                       /* Indicates some data read  */
 
 /*-------------------------------------------------------------------*/
 /*                  Process Output Queues                            */
+/*                                                                   */
+/* Note: This function is called twenty times per second (see the    */
+/* OSA_TIMEOUTUS value).                                             */
 /*-------------------------------------------------------------------*/
 static void process_output_queues( DEVBLK *dev )
 {
 OSA_GRP *grp = (OSA_GRP*)dev->group->grp_data;
+U32 qmask = dev->qdio.o_qmask;          /* Queue mask                */
 int sqn = dev->qdio.o_qpos;             /* Starting queue number     */
 int mq = dev->qdio.o_qcnt;              /* Maximum number of queues  */
 int qn = sqn;                           /* Working queue number      */
 int found_buff = 0;                     /* Found primed O/P buffer   */
 
     PTT_QETH_TRACE( "proutq entr", 0,0,0 );
+
+    if (dev->qdio.o_qsiga)
+    {
+        qmask = dev->qdio.o_qsiga;
+        dev->qdio.o_qsiga = 0;
+    }
+
     do
     {
-        if(dev->qdio.o_qmask & (0x80000000 >> qn))
+        if(qmask & (0x80000000 >> qn))
         {
         QDIO_SLSB *slsb = (QDIO_SLSB*)(dev->mainstor + dev->qdio.o_slsbla[qn]);
         int sbn = dev->qdio.o_bpos[qn]; /* Starting buffer number    */
@@ -3818,7 +4784,7 @@ int found_buff = 0;                     /* Found primed O/P buffer   */
                             slsb->slsbe[bn] = SLSBE_OUTPUT_COMPLETED;
                     }
 
-                    /* Packets written or an error has ocurred */
+                    /* Packets written or an error has occurred */
                     ARCH_DEP( or_dev_4K_storage_key )( dev, dev->qdio.o_slsbla[qn], (STORKEY_REF | STORKEY_CHANGE) );
 
                     /* Handle errors */
@@ -3839,7 +4805,7 @@ int found_buff = 0;                     /* Found primed O/P buffer   */
             }
             while ((dev->qdio.o_bpos[qn] = bn) != sbn);
 
-        } /* end if(dev->qdio.o_qmask & (0x80000000 >> qn)) */
+        } /* end if(qmask & (0x80000000 >> qn)) */
 
         /* Go on to the next queue... */
         if(++qn >= mq)
@@ -3848,7 +4814,7 @@ int found_buff = 0;                     /* Found primed O/P buffer   */
     while ((dev->qdio.o_qpos = qn) != sqn);
 
     if (!found_buff)
-        PTT_QETH_TRACE( "*proutq EOF", dev->qdio.o_qmask,0,0 );
+        PTT_QETH_TRACE( "*proutq EOF", qmask,0,0 );
 
     PTT_QETH_TRACE( "proutq exit", 0,0,0 );
 }
@@ -3899,6 +4865,8 @@ static void qeth_halt_read_device( DEVBLK* dev, OSA_GRP* grp )
 /*-------------------------------------------------------------------*/
 static void qeth_halt_data_device( DEVBLK* dev, OSA_GRP* grp )
 {
+    OSA_PIME pime;
+
     obtain_lock( &grp->qlock );
     {
         /* Is data device still active? */
@@ -3907,13 +4875,14 @@ static void qeth_halt_data_device( DEVBLK* dev, OSA_GRP* grp )
                                         dev->qdio.acqstate );
         if (dev->qdio.acqstate == ACQ_STATE_ACTIVE)
         {
-            BYTE  sig  = QDSIG_HALT;
-
             DBGTRC( dev, "Halting data device" );
             {
                 /* Ask, then wait for, the Activate Queues loop to exit */
                 PTT_QETH_TRACE( "b4 halt data", 0,0,0 );
-                VERIFY( qeth_write_pipe( grp->ppfd[1], &sig ) == 1);
+                memset(&pime, 0, sizeof(OSA_PIME));
+                pime.length = 2;
+                pime.signal = QDSIG_HALT;
+                VERIFY( qeth_write_pipe( grp->ppfd[1], &pime ) == 2);
                 wait_condition( &grp->q_hdata_cond, &grp->qlock );
                 dev->scsw.flag2 &= ~SCSW2_Q;
 #if defined( OPTION_W32_CTCI )
@@ -3959,32 +4928,70 @@ static void*  qeth_halt_or_clear_thread( void* arg)
         OBTAIN_DEVLOCK( dev  );
     }
     {
-        if (QTYPE_READ == dev->qtype) // "read" device?
+        switch (dev->qtype)
         {
-            qtype = "read";
-
-            // "%1d:%04X %s: %s %s for %s device"
-            WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "recognized", qtype );
+            case 0:     // guest OSA/QETH open/initialization...
             {
-                qeth_halt_read_device( dev, grp );
-            }
-            // "%1d:%04X %s: %s %s for %s device"
-            WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "completed", qtype );
-        }
-        else if (QTYPE_DATA == dev->qtype) // "data device?
-        {
-            qtype = "data";
+                qtype = "this";
 
-            // "%1d:%04X %s: %s %s for %s device"
-            WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "recognized", qtype );
-            {
-                qeth_halt_data_device( dev, grp );
+                // "%1d:%04X %s: %s %s for %s device"
+                WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "recognized", qtype );
+                {
+                    // (qtype not assigned yet; do nothing)
+                }
+                // "%1d:%04X %s: %s %s for %s device"
+                WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "completed", qtype );
             }
-            // "%1d:%04X %s: %s %s for %s device"
-            WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "completed", qtype );
+            break;
+
+            case QTYPE_READ:
+            {
+                qtype = "Read";
+
+                // "%1d:%04X %s: %s %s for %s device"
+                WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "recognized", qtype );
+                {
+                    qeth_halt_read_device( dev, grp );
+                }
+                // "%1d:%04X %s: %s %s for %s device"
+                WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "completed", qtype );
+                }
+            break;
+
+            case QTYPE_WRITE:
+            {
+                qtype = "Write";
+
+                // "%1d:%04X %s: %s %s for %s device"
+                WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "recognized", qtype );
+                {
+                    // (nothing to do!)
+                }
+                // "%1d:%04X %s: %s %s for %s device"
+                WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "completed", qtype );
+            }
+            break;
+
+            case QTYPE_DATA:
+            {
+                qtype = "Data";
+
+                // "%1d:%04X %s: %s %s for %s device"
+                WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "recognized", qtype );
+                {
+                    qeth_halt_data_device( dev, grp );
+                }
+                // "%1d:%04X %s: %s %s for %s device"
+                WRMSG( HHC00905, "I", LCSS_DEVNUM, dev->typname, hoc, "completed", qtype );
+            }
+            break;
+
+            default: // (should never occur!)
+            {
+                BREAK_INTO_DEBUGGER();
+            }
+            break;
         }
-        else
-            BREAK_INTO_DEBUGGER(); // (should never occur!)
 
         /* Halt/Clear request completed */
         dev->halting = 0;
@@ -4074,7 +5081,7 @@ static int qeth_read_configuration_data( DEVBLK* dev, BYTE* buffer, int bufsz )
     NEQ *gen_neq = (NEQ*)tkn_ned+1; /* General NEQ always last   */
     DEVBLK *cua;                    /* Our Control Unit device   */
 
-    /* Copy configuration data from tempate */
+    /* Copy configuration data from template */
     memcpy (work, configuration_data, sizeof( work ));
 
     /* The first device in the group is the control unit */
@@ -4111,6 +5118,13 @@ int grouped = 0;
 int i;
 int retcode = 0;
 U32 mask4;
+
+    // Initialize locking for the tokens, if necessary.
+    if (!TokenLockInitialized)
+    {
+        TokenLockInitialized = TRUE;
+        initialize_lock( &TokenLock );
+    }
 
 //  if (dev->numconfdev > groupsize)
 //      groupsize = dev->numconfdev;
@@ -4164,6 +5178,19 @@ U32 mask4;
             MSGBUF( buf,    "&grp->l3r.lockbhr %1d:%04X", LCSS_DEVNUM );
             set_lock_name(   &grp->l3r.lockbhr, buf );
 
+            obtain_lock( &TokenLock );                        // Obtain the tokens lock
+            STORE_FW( grp->htissue, uTokenIssuerRm );         // Get the token
+            uTokenIssuerRm += INCREMENT_TOKEN;                // Increment the token
+//          STORE_FW( grp->htcmfilt, uTokenCmFilter );        // Copy the token
+//          uTokenCmFilter += INCREMENT_TOKEN;                // Increment the token
+//          STORE_FW( grp->htcmconn, uTokenCmConnection );    // Copy the token
+//          uTokenCmConnection += INCREMENT_TOKEN;            // Increment the token
+//          STORE_FW( grp->htulpfilt, uTokenUlpFilter );      // Copy the token
+//          uTokenUlpFilter += INCREMENT_TOKEN;               // Increment the token
+//          STORE_FW( grp->htulpconn, uTokenUlpConnection );  // Copy the token
+//          uTokenUlpConnection += INCREMENT_TOKEN;           // Increment the token
+            release_lock( &TokenLock );                       // Release the tokens lock
+
             /* Create ACTIVATE QUEUES signalling pipe */
             /* Check your return codes, Jan. */
 
@@ -4178,6 +5205,7 @@ U32 mask4;
 
             grp->ttdev = strdup( DEF_NETDEV );
             grp->ttfd  = -1;
+
         }
         else
             /* This code is executed for the second and subsequent devices in the group. */
@@ -4253,6 +5281,12 @@ U32 mask4;
             grp->ttnetmask = strdup(argv[++i]);
             continue;
         }
+        else if(!strcasecmp("gateway",argv[i]) && (i+1) < argc)
+        {
+            free( grp->ttgateway );
+            grp->ttgateway = strdup(argv[++i]);
+            continue;
+        }
 #if defined( ENABLE_IPV6 )
         else if(!strcasecmp("ipaddr6",argv[i]) && (i+1) < argc)
         {
@@ -4309,6 +5343,19 @@ U32 mask4;
             grp->debugmask = 0;
             continue;
         }
+        else if (!strcasecmp("tap",argv[i]))
+        {
+            grp->l2tap = 1;
+            continue;
+        }
+#if defined( QETH_TUN_PROXY )
+        else if(!strcasecmp("proxy",argv[i]) && (i+1) < argc)
+        {
+            free( grp->ttproxy );
+            grp->ttproxy = strdup(argv[++i]);
+            continue;
+        }
+#endif
         else
         {
             // HHC00918 "%1d:%04X %s: option %s unknown or specified incorrectly"
@@ -4398,78 +5445,204 @@ U32 mask4;
             }
         }
 
-#if defined( OPTION_W32_CTCI )
-        if (!grp->ttnetmask && !grp->ttpfxlen)
-        {
-            grp->ttnetmask = strdup("255.255.255.255");
-            grp->ttpfxlen = strdup("32");
-        }
-#endif
+        // Validate both netmask and prefix-length...
 
-        if (grp->ttnetmask)
+        /* Optional default gateway for off-subnet traffic (l2tap mode) */
+        if (grp->ttgateway)
         {
-            char *new_ttpfxlen = NULL;
-            /* Build new prefix length based on netmask */
-            if (netmask2prefix( grp->ttnetmask, &new_ttpfxlen ) != 0)
+            memset( &hrb, 0, sizeof(hrb) );
+            hrb.wantafam = AF_INET;
+            hrb.numeric  = TRUE;
+            memcpy( hrb.host, grp->ttgateway, strlen(grp->ttgateway) );
+            work_rc = resolve_host( &hrb );
+            if (work_rc == 0)
+            {
+                (void) hinet_pton( AF_INET, grp->ttgateway, grp->confgateway4 );
+            }
+            else
             {
                 // HHC00916 "%1d:%04X %s: option %s value %s invalid"
                 WRMSG(HHC00916, "E", LCSS_DEVNUM, dev->typname,
-                                     "netmask", grp->ttnetmask );
+                                     "gateway", grp->ttgateway );
                 retcode = -1;
+                free( grp->ttgateway );
+                grp->ttgateway = NULL;
+            }
+        }
+
+        /* The opt-in TAP transport requires a real Ethernet TAP device,
+           which the Windows (CTCI) and macOS (utun) builds cannot
+           provide; reject the option here rather than failing at open
+           time. */
+#if defined( OPTION_W32_CTCI ) || defined( __APPLE__ )
+        if (grp->l2tap)
+        {
+            // HHC00919 "%1d:%04X %s: Option %s is not supported on this platform"
+            WRMSG( HHC00919, "E", LCSS_DEVNUM, dev->typname, "tap" );
+            retcode = -1;
+        }
+#endif
+
+        /* 'gateway' is only meaningful for the TAP transport. */
+        if (grp->ttgateway && !grp->l2tap)
+        {
+            // HHC00918 "%1d:%04X %s: Option %s unknown or specified incorrectly"
+            WRMSG( HHC00918, "W", LCSS_DEVNUM, dev->typname, "gateway" );
+            free( grp->ttgateway );
+            grp->ttgateway = NULL;
+        }
+
+#if defined( QETH_TUN_PROXY )
+        /* 'proxy' names an existing host LAN interface, and only makes */
+        /* sense in Layer 3 mode: with tap the guest is on the LAN       */
+        /* (bridge) itself and answers ARP and NDP for itself.           */
+        if (grp->ttproxy)
+        {
+            if (grp->l2tap)
+            {
+                // HHC00918 "%1d:%04X %s: Option %s unknown or specified incorrectly"
+                WRMSG( HHC00918, "W", LCSS_DEVNUM, dev->typname, "proxy" );
+                free( grp->ttproxy );
+                grp->ttproxy = NULL;
+            }
+            else if (strlen( grp->ttproxy ) >= IFNAMSIZ
+                     || !if_nametoindex( grp->ttproxy ))
+            {
+                // HHC00916 "%1d:%04X %s: option %s value %s invalid"
+                WRMSG( HHC00916, "E", LCSS_DEVNUM, dev->typname,
+                                     "proxy", grp->ttproxy );
+                retcode = -1;
+                free( grp->ttproxy );
+                grp->ttproxy = NULL;
+            }
+#if defined( ENABLE_IPV6 )
+            else if (grp->ttipaddr6)
+            {
+#if defined( HAVE_NET_IF_UTUN_H )
+                // HHC05113 "%1d:%04X %s: Option proxy: macOS cannot publish the guest's IPv6 addresses on %s; IPv4 only"
+                WRMSG( HHC05113, "W", LCSS_DEVNUM, dev->typname, grp->ttproxy );
+#else
+                /* Linux answers for published IPv6 addresses only   */
+                /* with proxy_ndp set on the interface.              */
+                char  path[ 128 ];
+                FILE* f;
+                int   on = -1;
+
+                MSGBUF( path, "/proc/sys/net/ipv6/conf/%s/proxy_ndp", grp->ttproxy );
+                if ((f = fopen( path, "r" )))
+                {
+                    if (fscanf( f, "%d", &on ) != 1)
+                        on = -1;
+                    fclose( f );
+                }
+                if (on == 0)
+                {
+                    // HHC05114 "%1d:%04X %s: Option proxy: net.ipv6.conf.%s.proxy_ndp is 0; the guest's IPv6 addresses are not answered for until it is 1"
+                    WRMSG( HHC05114, "W", LCSS_DEVNUM, dev->typname, grp->ttproxy );
+                }
+#endif
+            }
+#endif // defined( ENABLE_IPV6 )
+        }
+#endif // defined( QETH_TUN_PROXY )
+
+        if (1
+            && !grp->ttnetmask
+            && !grp->ttpfxlen
+        )
+        {
+            // Neither was specified...
+
+            grp->ttnetmask = strdup("255.255.255.255");
+            grp->ttpfxlen  = strdup("32");
+        }
+        else if (1
+            && grp->ttnetmask
+            && grp->ttpfxlen
+        )
+        {
+            // BOTH were specified...
+
+            char *ttpfxlen  = NULL;
+            char *ttnetmask = NULL;
+
+            VERIFY( netmask2prefix( grp->ttnetmask, &ttpfxlen  ) == 0 );
+            VERIFY (prefix2netmask( grp->ttpfxlen,  &ttnetmask ) == 0 );
+
+            if (0
+                || str_caseless_ne( ttnetmask, grp->ttnetmask )
+                || str_caseless_ne( ttpfxlen,  grp->ttpfxlen )
+            )
+            {
+                // "%1d:%04X %s: %s \"%s\" inconsistent with %s \"%s\""
+                WRMSG( HHC03998, "E", LCSS_DEVNUM, dev->typname
+                    ,"prefix length", grp->ttpfxlen
+                    ,"netmask",       grp->ttnetmask
+                );
+
+                retcode = -1;
+
                 free( grp->ttnetmask );
                 free( grp->ttipaddr  );
                 free( grp->ttpfxlen  );
+
                 grp->ttnetmask = NULL;
                 grp->ttipaddr  = NULL;
                 grp->ttpfxlen  = NULL;
             }
-            else if (grp->ttpfxlen)
+        }
+        else if (grp->ttnetmask)
+        {
+            /* Build prefix length based on netmask... */
+
+            char *ttpfxlen = NULL;
+
+            if (netmask2prefix( grp->ttnetmask, &ttpfxlen ) == 0)
             {
-                /* Check netmask value (via newly built prefix)
-                   for consistency with existing prefix length */
-                if (grp->ttpfxlen &&
-                    strcmp( new_ttpfxlen, grp->ttpfxlen ) != 0)
-                {
-                    // HHC03998 "%1d:%04X %s: %s inconsistent with %s"
-                    WRMSG(HHC03998, "W", LCSS_DEVNUM, dev->typname,
-                        "prefix length", "netmask" );
-                }
-                /* Use consistent prefix length */
                 free( grp->ttpfxlen );
-                grp->ttpfxlen = new_ttpfxlen;
+                grp->ttpfxlen = ttpfxlen; // (already strdup'ed)
+            }
+            else
+            {
+                // "%1d:%04X %s: option %s value %s invalid"
+                WRMSG( HHC00916, "E", LCSS_DEVNUM, dev->typname,
+                                     "netmask", grp->ttnetmask );
+                retcode = -1;
+
+                free( grp->ttnetmask );
+                free( grp->ttipaddr  );
+                free( grp->ttpfxlen  );
+
+                grp->ttnetmask = NULL;
+                grp->ttipaddr  = NULL;
+                grp->ttpfxlen  = NULL;
             }
         }
-        if (grp->ttpfxlen)
+        else
         {
-            char *new_ttnetmask = NULL;
-            /* Build new netmask based on prefix length */
-            if (prefix2netmask( grp->ttpfxlen, &new_ttnetmask ) != 0)
+            /* Build netmask based on prefix length... */
+
+            char *ttnetmask = NULL;
+
+            if (prefix2netmask( grp->ttpfxlen, &ttnetmask ) == 0)
+            {
+                free( grp->ttnetmask );
+                grp->ttnetmask = ttnetmask; // (already strdup'ed)
+            }
+            else
             {
                 // HHC00916 "%1d:%04X %s: option %s value %s invalid"
                 WRMSG(HHC00916, "E", LCSS_DEVNUM, dev->typname,
                                      "ipaddr", grp->ttipaddr );
                 retcode = -1;
+
                 free( grp->ttpfxlen  );
                 free( grp->ttipaddr  );
                 free( grp->ttnetmask );
+
                 grp->ttpfxlen  = NULL;
                 grp->ttipaddr  = NULL;
                 grp->ttnetmask = NULL;
-            }
-            else if (grp->ttnetmask)
-            {
-                /* Check prefix length (via newly built netmask)
-                   for consistency with existing netmask value */
-                if (grp->ttnetmask &&
-                    strcmp( new_ttnetmask, grp->ttnetmask ) != 0)
-                {
-                    // HHC03998 "%1d:%04X %s: %s inconsistent with %s"
-                    WRMSG(HHC03998, "W", LCSS_DEVNUM, dev->typname,
-                        "netmask", "prefix length" );
-                }
-                /* Use consistent netmask */
-                free( grp->ttnetmask );
-                grp->ttnetmask = new_ttnetmask;
             }
         }
 
@@ -4685,6 +5858,23 @@ OSA_GRP *grp = (OSA_GRP*)(group ? group->grp_data : NULL);
         free( grp->ttpfxlen6 );
         free( grp->ttmtu     );
         free( grp->ttchpid   );
+        free( grp->ttgateway );
+#if defined( QETH_TUN_PROXY )
+        hdl_delshut( tun_proxy_term, grp );
+#endif
+        free( grp->ttproxy   );
+
+        if (grp->l2tap)
+        {
+            int i;
+            for (i = 0; i < QETH_ARP_PEND_MAX; i++)
+            {
+                free( grp->arppend[i].ip );
+                grp->arppend[i].ip    = NULL;
+                grp->arppend[i].len   = 0;
+                grp->arppend[i].tries = 0;
+            }
+        }
 
         PTT_QETH_TRACE( "af clos othr", 0,0,0 );
 
@@ -5223,7 +6413,7 @@ U32 num;                                /* Number of bytes to move   */
         if ((grp->iir & 0x00030000) != 0)
             len = sizeof(ND);
 
-        /* Copy configuration data from tempate */
+        /* Copy configuration data from template */
         memcpy (iobuf, node_data, len);
 
         /* Insert the CHPID of the node into the Node Descriptor ND */
@@ -5284,7 +6474,7 @@ U32 num;                                /* Number of bytes to move   */
 
         /* Display Queue Descriptor Record, maybe */
         if (grp->debugmask) {
-            net_data_trace( dev, (BYTE*)qdr, qdr_len, ' ', 'D', "QDIO_QDR", 0 );
+            net_data_trace( dev, (BYTE*)qdr, qdr_len, ' ', 'D', "QDR   ", 0 );
         }
 
         /* Check the Queue Information Block storage */
@@ -5294,7 +6484,7 @@ U32 num;                                /* Number of bytes to move   */
         if(!(accerr = STORCHK(dev->qdio.qiba,sizeof(QDIO_QIB)-1,dev->qdio.qibk,STORKEY_CHANGE,dev)))
         {
         QDIO_QIB *qib = (QDIO_QIB*)(dev->mainstor + dev->qdio.qiba);
-            qib->ac |= QIB_AC_PCI; // Incidate PCI on output is supported
+            qib->ac |= QIB_AC_PCI; // Indicate PCI on output is supported
 #if defined( _FEATURE_QEBSM )
             if (FACILITY_ENABLED_DEV( HERC_QEBSM ))
                 qib->rflags |= QIB_RFLAGS_QEBSM;
@@ -5375,7 +6565,8 @@ U32 num;                                /* Number of bytes to move   */
     struct timeval tv;                      /* select polling        */
     int fd;                                 /* select fd             */
     int rc=0;                               /* select rc (0=timeout) */
-    BYTE sig;                               /* thread pipe signal    */
+    OSA_PIME pime;                          /* thread pipe signal    */
+    U32 qmask;
 
         /*
         ** PROGRAMMING NOTE: we use a relatively short timeout value
@@ -5388,6 +6579,9 @@ U32 num;                                /* Number of bytes to move   */
 
         DBGTRC( dev, "Activate Queues: Entry iqm=%8.8x oqm=%8.8x",dev->qdio.i_qmask, dev->qdio.o_qmask);
         PTT_QETH_TRACE( "actq entr", 0,0,0 );
+
+        /* Initialize All Queues, again */
+        qeth_init_queues(dev);
 
         /* Indicate ACTIVATE QUEUES is now active (looping) */
 //      DBGTRC( dev, "Activate Queues: Becoming Active");
@@ -5433,35 +6627,57 @@ U32 num;                                /* Number of bytes to move   */
             }
 #else // Linux: always do 'qeth_select' on both file descriptors
             FD_SET( grp->ppfd[0], &readset );
-            FD_SET( grp->ttfd,    &readset );
-            fd = max( grp->ppfd[0], grp->ttfd );
+            fd = grp->ppfd[0];
+
+            /* Ensure TunTap descriptor is valid (i.e, created without error) */
+            if ( grp->ttfd >= 0 )
+            {
+                FD_SET( grp->ttfd, &readset );
+                fd = max( fd, grp->ttfd );
+            }
 #endif // (Windows or Linux)
 
             /* Wait (but only very briefly) for more work to arrive */
             tv.tv_sec  = 0;
             tv.tv_usec = OSA_TIMEOUTUS;     /* Select timeout usecs  */
             rc = qeth_select( fd+1, &readset, &tv );
-
             /* Read pipe signal if one was sent */
             if (unlikely( rc && FD_ISSET( grp->ppfd[0], &readset )))
             {
-                sig = QDSIG_RESET;
-                VERIFY( qeth_read_pipe( grp->ppfd[0], &sig ) == 1);
-                if (QDSIG_HALT == sig || grp->debugmask & DBGQETHQUEUES)
-                    DBGTRC( dev, "Activate Queues: %s received", qsig2str( sig ));
+                memset(&pime, 0, sizeof(OSA_PIME));
+                pime.length = (2 * sizeof(OSA_PIME));
+                pime.signal = QDSIG_RESET;
+                VERIFY( qeth_read_pipe( grp->ppfd[0], &pime ) == pime.length);
+
+                if (QDSIG_HALT == pime.signal || grp->debugmask & DBGQETHQUEUES)
+                    DBGTRC( dev, "Activate Queues: %s received", qsig2str( pime.signal ));
 
                 /* Exit immediately when requested to do so */
-                if (QDSIG_HALT == sig)
+                if (QDSIG_HALT == pime.signal)
                     break;
 
                 /* Process pipe signal */
-                switch (sig)
+                qmask = pime.data.qmask & (~(0xffffffff >> dev->qdio.i_qcnt));
+                switch (pime.signal)
                 {
-                case QDSIG_READ:   grp->rdpack = 0; break;
-                case QDSIG_RDMULT: grp->rdpack = 1; break;
-                case QDSIG_WRIT:   grp->wrpack = 0; break;
-                case QDSIG_WRMULT: grp->wrpack = 1; break;
-                case QDSIG_WAKEUP:                  break;
+                case QDSIG_READ:
+                    grp->rdpack = 0;
+                    dev->qdio.i_qsiga |= qmask;
+                    break;
+                case QDSIG_RDMULT:
+                    grp->rdpack = 1;
+                    dev->qdio.i_qsiga |= qmask;
+                    break;
+                case QDSIG_WRIT:
+                    grp->wrpack = 0;
+                    dev->qdio.o_qsiga |= qmask;
+                    break;
+                case QDSIG_WRMULT:
+                    grp->wrpack = 1;
+                    dev->qdio.o_qsiga |= qmask;
+                    break;
+                case QDSIG_WAKEUP:
+                    break;
                 default:
                     BREAK_INTO_DEBUGGER(); // (should not occur)
                 }
@@ -5476,8 +6692,14 @@ U32 num;                                /* Number of bytes to move   */
                 continue;
             }
 
+#if defined( QETH_IPV6_RA )
+            /* Send an unsolicited IPv6 Router Advertisement when due */
+            if (grp->l3 && !grp->l2tap)
+                qeth_ra_timer( dev, grp );
+#endif
+
             /* Check if any new packets have arrived */
-            if ((rc && FD_ISSET( grp->ttfd, &readset )) || grp->l3r.firstbhr)
+            if ((rc && grp->ttfd >= 0 && FD_ISSET( grp->ttfd, &readset )) || grp->l3r.firstbhr)
             {
                 /* Process packets if Queue is available */
                 if (likely( dev->qdio.i_qmask ))
@@ -5511,7 +6733,8 @@ U32 num;                                /* Number of bytes to move   */
             /* ALWAYS process all Output Queues each time regardless of
                whether the guest has recently executed a SIGA-w or not
                since most guests expect OSA devices to behave that way.
-               (SIGA-w are NOT required to cause processing O/P queues)
+               (SIGA-w are NOT required to cause O/P queues processing,
+               SIGA's simply say specific queue(s) should be processed.)
             */
             if (likely( dev->qdio.o_qmask ))
             {
@@ -5533,7 +6756,7 @@ U32 num;                                /* Number of bytes to move   */
 //      DBGTRC( dev, "Activate Queues: Become Inactive");
 
         /* Acknowledge halt signal (how else could we reach here?) */
-        if (sig == QDSIG_HALT)
+        if (pime.signal == QDSIG_HALT)
         {
             obtain_lock( &grp->qlock );
             {
@@ -5620,7 +6843,8 @@ U32 qmask;
 static int qeth_initiate_input(DEVBLK *dev, U32 qmask)
 {
 OSA_GRP *grp = (OSA_GRP*)dev->group->grp_data;
-int noselrd, rc = 0;
+OSA_PIME pime;
+int rc = 0;
 
     if (grp->debugmask & DBGQETHSIGA)
         DBGTRC( dev, "SIGA-r qmask(%8.8x)", qmask );
@@ -5635,37 +6859,21 @@ int noselrd, rc = 0;
     }
     else
     {
-        /* Is there a read select */
-        noselrd = !dev->qdio.i_qmask;
-
-        /* Validate Mask */
-        qmask &= ~(0xffffffff >> dev->qdio.i_qcnt);
-
-        /* Reset Queue Positions */
-        if(qmask != dev->qdio.i_qmask)
-        {
-        int n;
-            for(n = 0; n < dev->qdio.i_qcnt; n++)
-                if(!(dev->qdio.i_qmask & (0x80000000 >> n)))
-                    dev->qdio.i_bpos[n] = 0;
-            if(!dev->qdio.i_qmask)
-                dev->qdio.i_qpos = 0;
-
-            /* Update Read Queue Mask */
-            dev->qdio.i_qmask = qmask;
-        }
-
         /* Send signal to ACTIVATE QUEUES device thread loop */
-        if(noselrd && dev->qdio.i_qmask)
-        {
-            BYTE sig = QDSIG_READ;
-            if (grp->debugmask & DBGQETHSIGA)
-                DBGTRC( dev, "SIGA-r: sending %s", qsig2str( sig ));
-            VERIFY( qeth_write_pipe( grp->ppfd[1], &sig ) == 1);
-        }
+        memset(&pime, 0, sizeof(OSA_PIME));
+        pime.length = 6;
+        pime.signal = QDSIG_READ;
+        pime.data.qmask = qmask;
+        if (grp->debugmask & DBGQETHSIGA)
+            DBGTRC( dev, "SIGA-r: sending %s", qsig2str( pime.signal ));
+        VERIFY( qeth_write_pipe( grp->ppfd[1], &pime ) == 6);
     }
 
     PTT_QETH_TRACE( "af SIGA-r", qmask, dev->qdio.i_qmask, dev->devnum );
+
+    if (grp->debugmask & DBGQETHSIGA)
+        DBGTRC( dev, "SIGA-r rc(%d)", rc );
+
     return rc;
 }
 
@@ -5676,35 +6884,20 @@ int noselrd, rc = 0;
 static int qeth_do_initiate_output( DEVBLK *dev, U32 qmask, BYTE sig )
 {
 OSA_GRP *grp = (OSA_GRP*)dev->group->grp_data;
+OSA_PIME pime;
 
     /* Return CC1 if the device is not QDIO active */
     if(!(dev->scsw.flag2 & SCSW2_Q))
         return 1;
 
-    /* Validate Mask */
-    qmask &= ~(0xffffffff >> dev->qdio.o_qcnt);
-
-    /* Reset Queue Positions */
-    if(qmask != dev->qdio.o_qmask)
-    {
-    int n;
-        for(n = 0; n < dev->qdio.o_qcnt; n++)
-            if(!(dev->qdio.o_qmask & (0x80000000 >> n)))
-                dev->qdio.o_bpos[n] = 0;
-        if(!dev->qdio.o_qmask)
-            dev->qdio.o_qpos = 0;
-
-        /* Update Write Queue Mask */
-        dev->qdio.o_qmask = qmask;
-    }
-
     /* Send signal to ACTIVATE QUEUES device thread loop */
-    if(dev->qdio.o_qmask)
-    {
-        if (grp->debugmask & DBGQETHSIGA)
-            DBGTRC( dev, "SIGA-o: sending %s", qsig2str( sig ));
-        VERIFY( qeth_write_pipe( grp->ppfd[1], &sig ) == 1);
-    }
+    memset(&pime, 0, sizeof(OSA_PIME));
+    pime.length = 6;
+    pime.signal = sig;
+    pime.data.qmask = qmask;
+    if (grp->debugmask & DBGQETHSIGA)
+        DBGTRC( dev, "SIGA-o: sending %s", qsig2str( pime.signal ));
+    VERIFY( qeth_write_pipe( grp->ppfd[1], &pime ) == 6);
 
     return 0;
 }
@@ -5892,7 +7085,11 @@ U16 uLength4;
     rsp_pus_01->vc.pus_01.proto = PROTOCOL_UNKNOWN;
     rsp_pus_01->vc.pus_01.unknown05 = 0x04;           /* !!! */
     rsp_pus_01->vc.pus_01.tokenx5 = MPC_TOKEN_X5;
-    STORE_FW( rsp_pus_01->vc.pus_01.token, QTOKEN2 );
+    obtain_lock( &TokenLock );                  // Obtain the tokens lock
+    STORE_FW( grp->htcmfilt, uTokenCmFilter );  // Copy the token
+    uTokenCmFilter += INCREMENT_TOKEN;          // Increment the token
+    release_lock( &TokenLock );                 // Release the tokens lock
+    memcpy( rsp_pus_01->vc.pus_01.token, grp->htcmfilt, MPC_TOKEN_LENGTH );
 
     // Prepare second MPC_PUS (which will contain 8-bytes of nulls)
     STORE_HW( rsp_pus_02->length, SIZE_PUS_02_C );
@@ -6009,7 +7206,11 @@ U16 uLength4;
     rsp_pus_08->what = PUS_WHAT_04;
     rsp_pus_08->type = PUS_TYPE_08;
     rsp_pus_08->vc.pus_08.tokenx5 = MPC_TOKEN_X5;
-    STORE_FW( rsp_pus_08->vc.pus_08.token, QTOKEN3 );
+    obtain_lock( &TokenLock );                      // Obtain the tokens lock
+    STORE_FW( grp->htcmconn, uTokenCmConnection );  // Copy the token
+    uTokenCmConnection += INCREMENT_TOKEN;          // Increment the token
+    release_lock( &TokenLock );                     // Release the tokens lock
+    memcpy( rsp_pus_08->vc.pus_08.token, grp->htcmconn, MPC_TOKEN_LENGTH );
 
     // Prepare third MPC_PUS
     STORE_HW( rsp_pus_07->length, SIZE_PUS_07 );
@@ -6213,7 +7414,11 @@ U16 uLength4;
     rsp_pus_01->vc.pus_01.proto = req_pus_01->vc.pus_01.proto;
     rsp_pus_01->vc.pus_01.unknown05 = 0x04;           /* !!! */
     rsp_pus_01->vc.pus_01.tokenx5 = MPC_TOKEN_X5;
-    STORE_FW( rsp_pus_01->vc.pus_01.token, QTOKEN4 );
+    obtain_lock( &TokenLock );                    // Obtain the tokens lock
+    STORE_FW( grp->htulpfilt, uTokenUlpFilter );  // Copy the token
+    uTokenUlpFilter += INCREMENT_TOKEN;           // Increment the token
+    release_lock( &TokenLock );                   // Release the tokens lock
+    memcpy( rsp_pus_01->vc.pus_01.token, grp->htulpfilt, MPC_TOKEN_LENGTH );
 
     // Prepare second MPC_PUS
     memcpy( rsp_pus_0A, req_pus_0A, len_req_pus_0A );
@@ -6344,15 +7549,19 @@ U16 uLength4;
 
     // Prepare second MPC_PUS
     /* FIXME: The ULP Connection tokens need to be unique for each data path. */
-    /* FIXME: If multiple data paths are ever supported, QTOKEN5 shouldn't    */
-    /* FIXME: be used. something unique is required. Something incorporating  */
-    /* FIXME: the data paths device address perhaps? It will also need to be  */
-    /* FIXME: kept in a data path related block, not grp.                     */
+    /* FIXME: If multiple data paths are ever supported, grp->htulpconn       */
+    /* FIXME: shouldn't be used. something unique is required. Something      */
+    /* FIXME: incorporating the data paths device address perhaps? It will    */
+    /* FIXME: also need to be kept in a data path related block, not grp.     */
     STORE_HW( rsp_pus_08->length, SIZE_PUS_08 );
     rsp_pus_08->what = PUS_WHAT_04;
     rsp_pus_08->type = PUS_TYPE_08;
     rsp_pus_08->vc.pus_08.tokenx5 = MPC_TOKEN_X5;
-    STORE_FW( rsp_pus_08->vc.pus_08.token, QTOKEN5 );
+    obtain_lock( &TokenLock );                        // Obtain the tokens lock
+    STORE_FW( grp->htulpconn, uTokenUlpConnection );  // Copy the token
+    uTokenUlpConnection += INCREMENT_TOKEN;           // Increment the token
+    release_lock( &TokenLock );                       // Release the tokens lock
+    memcpy( rsp_pus_08->vc.pus_08.token, grp->htulpconn, MPC_TOKEN_LENGTH );
 
     // Prepare third MPC_PUS
     STORE_HW( rsp_pus_07->length, SIZE_PUS_07 );
@@ -6522,7 +7731,7 @@ static OSA_BHR*  alloc_buffer( DEVBLK* dev, int size )
     if (!bhr)                              // if the allocate was not successful...
     {
         // Report the bad news.
-        MSGBUF( etext, "malloc(%n)", &buflen );
+        MSGBUF( etext, "malloc(%d)", buflen );
         // HHC00900 "%1d:%04X %s: error in function %s: %s"
         WRMSG(HHC00900, "E", LCSS_DEVNUM, dev->typname,
                              etext, strerror(errno) );
@@ -6652,7 +7861,6 @@ static void InitMACAddr( DEVBLK* dev, OSA_GRP* grp )
     char szMAC[3*IFHWADDRLEN] = {0};
     int rc = 0;
 #if defined( ENABLE_IPV6 )
-    int j;
     struct in6_addr addr6;
 #endif
 
@@ -6708,20 +7916,28 @@ static void InitMACAddr( DEVBLK* dev, OSA_GRP* grp )
         }
 
 #if defined( ENABLE_IPV6 )
-        /* Create a Driver MAC address using pseudo-random numbers */
-        for (j = 0; j < 6; j++)
-            iMAC[j] = (int)((rand()/(RAND_MAX+1.0))*256);
+        /* Create a Driver MAC address from the guest's MAC address, */
+        /* so that the Driver Link Local address (the guest's IPv6   */
+        /* router) is the same every time for the same MAC address,  */
+        /* i.e. when the hwaddr option is specified. It must differ  */
+        /* from the guest's MAC: flip the low bit of the last byte.  */
+        memcpy( iMAC, grp->iMAC, IFHWADDRLEN );
+        iMAC[5] ^= 0x01;
         iMAC[0] &= 0xFE;  /* Clear multicast bit. */
         iMAC[0] |= 0x02;  /* Set local assignment bit. */
         memcpy( grp->iaDriveMACAddr, iMAC, IFHWADDRLEN );
         MSGBUF( grp->szDriveMACAddr,
                   "%02x:%02x:%02x:%02x:%02x:%02x",
                   iMAC[0], iMAC[1], iMAC[2], iMAC[3], iMAC[4], iMAC[5] );
-        /* Create a Driver Link Local address from the Driver MAC address */
+        /* Create a Driver Link Local address from the Driver MAC     */
+        /* address: its modified EUI-64 interface identifier (RFC     */
+        /* 4291), i.e. with the universal/local bit inverted, as the  */
+        /* guest builds its own from the guest MAC address.           */
         addr6.s6_addr[0] = 0xFE;
         addr6.s6_addr[1] = 0x80;
         memset( &addr6.s6_addr[2], 0, 6 );
         memcpy( &addr6.s6_addr[8], &iMAC[0], 3 );
+        addr6.s6_addr[8] ^= 0x02;   /* Invert the universal/local bit */
         addr6.s6_addr[11] = 0xFF;
         addr6.s6_addr[12] = 0xFE;
         memcpy( &addr6.s6_addr[13], &iMAC[3], 3 );
@@ -6857,105 +8073,391 @@ static void makepfxmask6( char* ttpfxlen6, BYTE* pfxmask6 )
 
 #if defined( ENABLE_IPV6 )
 /*-------------------------------------------------------------------*/
-/* Process layer 3 ICMPv6 packet                                     */
-/* Note: the ICMPv6 data follows the IPv6 header.                    */
+/* IPv6 Neighbor Discovery (RFC 4861) on behalf of the guest         */
 /*-------------------------------------------------------------------*/
-static void process_l3_icmpv6_packet(DEVBLK* dev, OSA_GRP* grp, IP6FRM* ip6)
+/* A layer 3 OSA performs neighbor discovery for its guest, so the   */
+/* emulated OSA answers the guest's NDP messages itself:             */
+/*                                                                   */
+/*  - Neighbor Solicitation (NS): answered with a Neighbor           */
+/*    Advertisement (NA) carrying the 'drive' MAC address, both for  */
+/*    address resolution (multicast NS) and for reachability checks  */
+/*    (unicast NS). DAD probes are not answered, so the guest's DAD  */
+/*    succeeds, unless the address is the host's own or the OSA's    */
+/*    router address, which are defended.                            */
+/*                                                                   */
+/*  - Router Solicitation (RS), TUN/utun only (not Windows, not a    */
+/*    layer 3 guest on a TAP): answered with a Router Advertisement  */
+/*    (RA), which is also sent periodically (see qeth_ra_timer). The */
+/*    OSA's 'drive' link-local address is the guest's default        */
+/*    router, and the ipaddr6 prefix is the on-link prefix (and      */
+/*    autoconfiguration prefix when it's a /64).                     */
+/*-------------------------------------------------------------------*/
+
+#define ICMP6_MLD_QUERY     130     /* Multicast Listener Query      */
+#define ICMP6_MLD_REPORT    131     /* MLDv1 Report                  */
+#define ICMP6_MLD_DONE      132     /* MLDv1 Done                    */
+#define ICMP6_ND_RS         133     /* Router Solicitation           */
+#define ICMP6_ND_RA         134     /* Router Advertisement          */
+#define ICMP6_ND_NS         135     /* Neighbor Solicitation         */
+#define ICMP6_ND_NA         136     /* Neighbor Advertisement        */
+#define ICMP6_ND_REDIRECT   137     /* Redirect                      */
+#define ICMP6_MLD2_REPORT   143     /* MLDv2 Report                  */
+
+#define NA_FLAG_ROUTER      0x80    /* NA: sender is a router        */
+#define NA_FLAG_SOLICITED   0x40    /* NA: answer to a NS            */
+#define NA_FLAG_OVERRIDE    0x20    /* NA: override cached address   */
+
+#define QETH_RA_INTERVAL    200     /* Unsolicited RA interval (secs)*/
+#define QETH_RA_LIFETIME    1800    /* Router lifetime (secs)        */
+#define QETH_PFX_VALID      2592000 /* Prefix valid lifetime: 30 days*/
+#define QETH_PFX_PREFERRED  604800  /* Prefix preferred life: 7 days */
+
+static const BYTE ip6_unspecified[16] = {0};
+static const BYTE ip6_allnodes[16] =
+    { 0xFF,0x02,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0x01 };
+
+/*-------------------------------------------------------------------*/
+/* Locate the ICMPv6 message in an IPv6 packet                       */
+/*-------------------------------------------------------------------*/
+/* Returns a pointer to the ICMPv6 header, and its length in         */
+/* *icmplen (if not NULL), or NULL if the packet doesn't carry an    */
+/* ICMPv6 message. A Hop-by-Hop Options header (as MLD messages      */
+/* have) is skipped.                                                 */
+static BYTE* locate_icmpv6( IP6FRM* ip6, int pktlen, int* icmplen )
 {
-    BYTE*      icmp;                // ICMPv6 header
-    OSA_BHR*   bhrre;               // Response buffer header
-    IP6FRM*    ip6re;               // Response IPv6 header
-    BYTE*      icmpre;              // Response ICMPv6 data
-    U32        ip6re_packet_size;   // Response IPv6 packet size
-    U16        ip6re_header_size;   // Response IPv6 header size
-    U16        ip6re_payload_size;  // Response ICMPv6 data size
-    char       unspecified[16];
-    char       solicitednode[16];
-    BYTE       sig;
+    BYTE*  p;
+    BYTE   next;
+    int    len;
+    U16    paylen;
 
-    // Initialize variables
-    memset( unspecified, 0, 16 );
-    memset( solicitednode, 0, 16 );
-    solicitednode[0] = 0xFF;
-    solicitednode[1] = 0x02;
-    solicitednode[11] = 0x01;
-    solicitednode[12] = 0xFF;
+    if (pktlen < (int)sizeof(IP6FRM))
+        return NULL;
 
-    // Point to the ICMPv6 header
-    icmp = (BYTE*)ip6->bPayload;
+    FETCH_HW( paylen, ip6->bPayloadLength );
+    len = paylen;
+    if (len > pktlen - (int)sizeof(IP6FRM))
+        return NULL;                        /* truncated packet */
 
-    // Process Neighbor Solicitation
-    if (icmp[0] == 0x87)    /* 0x87 = 135 */
-    {                       /* Start of Neighbor Solicitation */
+    p    = ip6->bPayload;
+    next = ip6->bNextHeader;
 
-      // Check for a Neighbor Solicitation message sent by the guest
-      // to verify that no other node is using the guests IP address.
-      // The source address is unspecified, and the destination address
-      // is the Solicited Node address, i.e. FF02::1:FFxx:xxxx.
+    if (next == 0)                          /* Hop-by-Hop Options */
+    {
+        int hbhlen;
+        if (len < 8)
+            return NULL;
+        hbhlen = (p[1] + 1) * 8;
+        if (len < hbhlen)
+            return NULL;
+        next = p[0];
+        p   += hbhlen;
+        len -= hbhlen;
+    }
 
-//    if (memcmp( &ip6->bSrcAddr[0], &unspecified, 16 ) == 0 &&
-//        memcmp( &ip6->bDstAddr[0], &solicitednode, 13 ) == 0 &&
-//        memcmp( &ip6->bDstAddr[13], &icmp[8+13], 3 ) == 0)
-//    {
-//      return;
-//    }
+    if (next != 58 || len < 4)              /* 58 = ICMPv6 */
+        return NULL;
 
-      // Check for a Neighbor Solicitation message sent by the guest
-      // to resolve the specified IP address. The source address
-      // is the guests IP address, and the destination address is
-      // the Solicited Node address, i.e. FF02::1:FFxx:xxxx.
+    if (icmplen)
+        *icmplen = len;
+    return p;
+}
 
-      if (memcmp( &ip6->bSrcAddr[0], &unspecified, 16 ) != 0 &&
-          memcmp( &ip6->bDstAddr[0], &solicitednode, 13 ) == 0 &&
-          memcmp( &ip6->bDstAddr[13], &icmp[8+13], 3 ) == 0)
-      {
-        // Prepare various sizes
-        ip6re_header_size = sizeof(IP6FRM);
-        ip6re_payload_size = 32;
-        ip6re_packet_size = ip6re_header_size + ip6re_payload_size;
+/*-------------------------------------------------------------------*/
+/* Verify the checksum of an ICMPv6 message from the guest           */
+/*-------------------------------------------------------------------*/
+static int icmpv6_checksum_ok( IP6FRM* ip6, BYTE* icmp, int icmplen )
+{
+    BYTE  saved[2];
+    BYTE  computed[2];
 
-        // Allocate a buffer in which the ICMPv6 Neighbor Advertisment message
-        // will be built. Note: the message will be 72 bytes.
-        // The source address is the target address, the destination
-        // address is the Link-Local Scope All Nodes multicast address,
-        // i.e. FF02:0:0:0:0:0:0:1.
+    /* calculate_icmpv6_checksum needs an even length (or a zero   */
+    /* pad byte), and every NDP message is a multiple of 8 bytes.  */
+    if (icmplen & 1)
+        return 0;
 
-        bhrre = alloc_buffer( dev, (ip6re_packet_size + 10) );
-        if (!bhrre) return;
-        bhrre->datalen = ip6re_packet_size;
-        ip6re = (IP6FRM*)((BYTE*)bhrre + SizeBHR);
-        icmpre = (BYTE*)ip6re->bPayload;
+    memcpy( saved, icmp+2, 2 );
+    calculate_icmpv6_checksum( ip6, icmp, icmplen );
+    memcpy( computed, icmp+2, 2 );
+    memcpy( icmp+2, saved, 2 );             /* leave packet as it was */
+    return memcmp( saved, computed, 2 ) == 0;
+}
 
-        // Prepare response IPv6 header
-        ip6re->bVersTCFlow[0] = 0x60;
-        STORE_HW( ip6re->bPayloadLength, ip6re_payload_size );
-        ip6re->bNextHeader = 0x3A;
-        ip6re->bHopLimit = 0xFF;
-        memcpy( ip6re->bSrcAddr, &icmp[8], 16 );
-        memcpy( ip6re->bDstAddr, ip6->bSrcAddr, 16 );
+/*-------------------------------------------------------------------*/
+/* Is the address one of the guest's registered IPv6 addresses?      */
+/*-------------------------------------------------------------------*/
+static int is_guest_ipv6( OSA_GRP* grp, BYTE* addr )
+{
+    int i;
+    for (i = 0; i < OSA_MAXIPV6; i++)
+        if (grp->ipaddr6[i].type == IPV6_TYPE_INUSE &&
+            memcmp( grp->ipaddr6[i].addr, addr, 16 ) == 0)
+            return 1;
+    return 0;
+}
 
-        // Prepare response ICMPv6 data
-        icmpre[0] = 0x88;                    /* Neighbor Advertisment  0x88 = 136 */
-        icmpre[4] = 0x60;                    /* Solicited & Override flags */
-        memcpy( &icmpre[8], &icmp[8], 16 );  /* Target IP address */
-        icmpre[24] = 0x02;                   /* Target link local option */
-        icmpre[25] = 0x01;                   /* Length of option in 8-byte units */
-        memcpy( &icmpre[26], grp->iaDriveMACAddr, IFHWADDRLEN );
+/*-------------------------------------------------------------------*/
+/* Queue an ICMPv6 message built by the OSA for the guest            */
+/*-------------------------------------------------------------------*/
+/* Builds the IPv6 header, computes the ICMPv6 checksum, and adds    */
+/* the packet to the layer 3 response chain.                         */
+static void queue_icmpv6_to_guest( DEVBLK* dev, OSA_GRP* grp,
+                                   const BYTE* src, const BYTE* dst,
+                                   const BYTE* icmp, int icmplen )
+{
+    OSA_BHR*  bhr;
+    IP6FRM*   ip6;
+    OSA_PIME  pime;
+    int       pktlen = (int)sizeof(IP6FRM) + icmplen;
 
-        // Calculate and set the ICMPv6 checksum
-        calculate_icmpv6_checksum( ip6re, icmpre, (int)ip6re_payload_size );
-
-        // Add response buffer to chain.
-        add_buffer_to_chain( &grp->l3r, bhrre );
-        sig = QDSIG_WAKEUP;
-        VERIFY( qeth_write_pipe( grp->ppfd[1], &sig ) == 1);
+    /* (+8: calculate_icmpv6_checksum may read one byte beyond) */
+    if (!(bhr = alloc_buffer( dev, pktlen + 8 )))
         return;
-      }
+    bhr->datalen = pktlen;
+    ip6 = (IP6FRM*)((BYTE*)bhr + SizeBHR);
 
-    } /* End of Neighbor Solicitation */
+    ip6->bVersTCFlow[0] = 0x60;
+    STORE_HW( ip6->bPayloadLength, (U16)icmplen );
+    ip6->bNextHeader = 58;                  /* ICMPv6 */
+    ip6->bHopLimit   = 255;                 /* required for NDP */
+    memcpy( ip6->bSrcAddr, src, 16 );
+    memcpy( ip6->bDstAddr, dst, 16 );
+    memcpy( ip6->bPayload, icmp, icmplen );
+    calculate_icmpv6_checksum( ip6, ip6->bPayload, icmplen );
 
-    // Hmm... an ICMPv6 message sent by the guest
-    // that we don't handle.
+    add_buffer_to_chain( &grp->l3r, bhr );
+
+    /* Wake up the ACTIVATE QUEUES loop to pass it on to the guest */
+    memset( &pime, 0, sizeof(OSA_PIME) );
+    pime.length = 2;
+    pime.signal = QDSIG_WAKEUP;
+    VERIFY( qeth_write_pipe( grp->ppfd[1], &pime ) == 2 );
+}
+
+/*-------------------------------------------------------------------*/
+/* Send a Neighbor Advertisement for 'target' to the guest           */
+/*-------------------------------------------------------------------*/
+static void send_na( DEVBLK* dev, OSA_GRP* grp, const BYTE* target,
+                     const BYTE* dst, BYTE flags )
+{
+    BYTE  na[32];
+
+    memset( na, 0, sizeof(na) );
+    na[0] = ICMP6_ND_NA;
+    na[4] = flags;
+    memcpy( &na[8], target, 16 );           /* Target address        */
+    na[24] = 2;                             /* Target link-layer     */
+    na[25] = 1;                             /* address option, 8 B   */
+    memcpy( &na[26], grp->iaDriveMACAddr, IFHWADDRLEN );
+
+    /* The advertisement comes from the target address itself */
+    queue_icmpv6_to_guest( dev, grp, target, dst, na, (int)sizeof(na) );
+}
+
+/*-------------------------------------------------------------------*/
+/* Handle a Neighbor Solicitation from the guest                     */
+/*-------------------------------------------------------------------*/
+static void handle_ns( DEVBLK* dev, OSA_GRP* grp, IP6FRM* ip6,
+                       BYTE* icmp, int icmplen )
+{
+    BYTE*  target = &icmp[8];
+    BYTE   solnode[16] =                    /* ff02::1:ffxx:xxxx    */
+        { 0xFF,0x02,0,0, 0,0,0,0, 0,0,0,0x01, 0xFF,0,0,0 };
+
+    if (icmplen < 24 || target[0] == 0xFF)  /* (multicast target)    */
+        return;
+    memcpy( &solnode[13], &target[13], 3 );
+
+    /* Duplicate Address Detection: the guest is probing an address  */
+    /* it wants to use. Stay silent, so it gets it, unless the host  */
+    /* (ipaddr6) or the OSA's router (drive) address is in use for   */
+    /* it: defend those with an unsolicited NA to all nodes.         */
+    if (memcmp( ip6->bSrcAddr, ip6_unspecified, 16 ) == 0)
+    {
+        if ((grp->ttipaddr6 &&
+             memcmp( target, grp->confipaddr6, 16 ) == 0) ||
+            memcmp( target, &grp->iaDriveLLAddr6, 16 ) == 0)
+        {
+            send_na( dev, grp, target, ip6_allnodes,
+                     NA_FLAG_ROUTER | NA_FLAG_OVERRIDE );
+        }
+        return;
+    }
+
+    /* Only address resolution (to the target's solicited-node       */
+    /* multicast address) and reachability confirmation (unicast to  */
+    /* the target itself) are answered.                              */
+    if (memcmp( ip6->bDstAddr, solnode, 16 ) != 0 &&
+        memcmp( ip6->bDstAddr, target, 16 ) != 0)
+        return;
+
+    /* The guest's own addresses are its own business */
+    if (is_guest_ipv6( grp, target ))
+        return;
+
+    /* Everything else on the link is reached through the OSA, which */
+    /* forwards it to the host: answer as a router.                  */
+    send_na( dev, grp, target, ip6->bSrcAddr,
+             NA_FLAG_ROUTER | NA_FLAG_SOLICITED | NA_FLAG_OVERRIDE );
+}
+
+#if defined( QETH_IPV6_RA )
+/*-------------------------------------------------------------------*/
+/* Send a Router Advertisement to the guest                          */
+/*-------------------------------------------------------------------*/
+/* The OSA's 'drive' link-local address advertises itself as the     */
+/* default router, with the interface MTU and, if ipaddr6 has a      */
+/* prefix length below 128, that prefix as on-link prefix; a /64     */
+/* prefix may also be used for stateless address autoconfiguration. */
+/* Nothing is sent if ipaddr6 isn't set: the host has no IPv6        */
+/* address to route through then. Nor for a layer 3 guest on a TAP,  */
+/* which passes no IPv6 traffic.                                     */
+static void send_ra( DEVBLK* dev, OSA_GRP* grp, const BYTE* dst )
+{
+    BYTE  ra[64];
+    int   len = 16;
+    int   pfxlen;
+
+    if (!grp->ttipaddr6 || grp->l2tap)
+        return;
+    pfxlen = grp->ttpfxlen6 ? atoi( grp->ttpfxlen6 ) : 128;
+
+    memset( ra, 0, sizeof(ra) );
+    ra[0] = ICMP6_ND_RA;
+    ra[4] = 64;                             /* Cur Hop Limit         */
+    ra[5] = 0;                              /* M=0, O=0: no DHCPv6   */
+    STORE_HW( &ra[6], QETH_RA_LIFETIME );   /* Router Lifetime       */
+                                            /* Reachable/Retrans: 0  */
+    /* Source link-layer address option */
+    ra[len+0] = 1;
+    ra[len+1] = 1;
+    memcpy( &ra[len+2], grp->iaDriveMACAddr, IFHWADDRLEN );
+    len += 8;
+
+    /* MTU option */
+    if (grp->uMTU >= 1280)
+    {
+        ra[len+0] = 5;
+        ra[len+1] = 1;
+        STORE_FW( &ra[len+4], (U32)grp->uMTU );
+        len += 8;
+    }
+
+    /* Prefix Information option */
+    if (pfxlen > 0 && pfxlen < 128)
+    {
+        int i;
+        ra[len+0] = 3;
+        ra[len+1] = 4;
+        ra[len+2] = (BYTE)pfxlen;
+        ra[len+3] = 0x80                    /* L: on-link            */
+                  | (pfxlen == 64 ? 0x40 : 0); /* A: autoconfigure   */
+        STORE_FW( &ra[len+4], QETH_PFX_VALID );
+        STORE_FW( &ra[len+8], QETH_PFX_PREFERRED );
+        for (i = 0; i < 16; i++)            /* the prefix bits only  */
+        {
+            int bits = pfxlen - i*8;
+            BYTE mask = bits >= 8 ? 0xFF :
+                        bits <= 0 ? 0x00 : (BYTE)(0xFF << (8 - bits));
+            ra[len+16+i] = grp->confipaddr6[i] & mask;
+        }
+        len += 32;
+    }
+
+    queue_icmpv6_to_guest( dev, grp, (BYTE*)&grp->iaDriveLLAddr6,
+                           dst, ra, len );
+}
+
+/*-------------------------------------------------------------------*/
+/* Send unsolicited Router Advertisements                            */
+/*-------------------------------------------------------------------*/
+/* Called from the ACTIVATE QUEUES loop. The first RA goes out as    */
+/* soon as the guest has registered an IPv6 address (i.e. its IPv6   */
+/* is up), then one every QETH_RA_INTERVAL seconds.                  */
+static void qeth_ra_timer( DEVBLK* dev, OSA_GRP* grp )
+{
+    time_t now;
+    int    i;
+
+    if (!grp->ttipaddr6)
+        return;
+
+    now = time( NULL );
+    if (grp->ra_last && now - grp->ra_last < QETH_RA_INTERVAL)
+        return;
+
+    for (i = 0; i < OSA_MAXIPV6; i++)
+        if (grp->ipaddr6[i].type == IPV6_TYPE_INUSE)
+            break;
+    if (i >= OSA_MAXIPV6)
+        return;                             /* guest IPv6 not up yet */
+
+    grp->ra_last = now;
+    send_ra( dev, grp, ip6_allnodes );
+}
+#endif // defined( QETH_IPV6_RA )
+
+#if defined( HAVE_NET_IF_UTUN_H )
+/*-------------------------------------------------------------------*/
+/* Is the packet a guest NDP or MLD message (for the OSA only)?      */
+/*-------------------------------------------------------------------*/
+static int is_ndp_or_mld( BYTE* pkt, int pktlen )
+{
+    BYTE* icmp;
+
+    if (pktlen < (int)sizeof(IP6FRM) || (pkt[0] & 0xF0) != 0x60)
+        return 0;
+    if (!(icmp = locate_icmpv6( (IP6FRM*)pkt, pktlen, NULL )))
+        return 0;
+
+    switch (icmp[0])
+    {
+    case ICMP6_MLD_QUERY:   case ICMP6_MLD_REPORT:  case ICMP6_MLD_DONE:
+    case ICMP6_ND_RS:       case ICMP6_ND_RA:       case ICMP6_ND_NS:
+    case ICMP6_ND_NA:       case ICMP6_ND_REDIRECT: case ICMP6_MLD2_REPORT:
+        return 1;
+    }
+    return 0;
+}
+#endif // defined( HAVE_NET_IF_UTUN_H )
+
+/*-------------------------------------------------------------------*/
+/* Process layer 3 ICMPv6 packet from the guest                      */
+/*-------------------------------------------------------------------*/
+static void process_l3_icmpv6_packet( DEVBLK* dev, OSA_GRP* grp,
+                                      IP6FRM* ip6, int pktlen )
+{
+    BYTE*  icmp;
+    int    icmplen;
+
+    if (!(icmp = locate_icmpv6( ip6, pktlen, &icmplen )))
+        return;
+
+    switch (icmp[0])
+    {
+    case ICMP6_ND_NS:
+    case ICMP6_ND_RS:
+        /* RFC 4861 validity checks */
+        if (ip6->bHopLimit != 255 || icmp[1] != 0 ||
+            !icmpv6_checksum_ok( ip6, icmp, icmplen ))
+        {
+            if (grp->debugmask & DBGQETHDROP)
+                DBGTRC( dev, "Invalid ICMPv6 type %u ignored", (unsigned)icmp[0] );
+            return;
+        }
+        if (icmp[0] == ICMP6_ND_NS)
+            handle_ns( dev, grp, ip6, icmp, icmplen );
+#if defined( QETH_IPV6_RA )
+        else if (icmplen >= 8)
+            send_ra( dev, grp,
+                     memcmp( ip6->bSrcAddr, ip6_unspecified, 16 ) == 0
+                     ? ip6_allnodes : ip6->bSrcAddr );
+#endif
+        break;
+
+    default:
+        /* MLD, echo, errors, ...: nothing for the OSA to do */
+        break;
+    }
 }
 #endif /* defined( ENABLE_IPV6 ) */
 
@@ -7004,7 +8506,7 @@ void  calculate_icmpv6_checksum( IP6FRM* pIP6FRM, BYTE* pIcmpHdr, int iIcmpLen )
     // Clear the checksum in the ICMP header before calculating the checksum.
     STORE_HW( pIcmpHdr+2, 0x0000 );
 
-    // Construct the Psuedo-Header for the checksum calcuation.
+    // Construct the Psuedo-Header for the checksum calculation.
     memcpy( bPseudoHeader+0, pIP6FRM->bSrcAddr, 16 );
     memcpy( bPseudoHeader+16, pIP6FRM->bDstAddr, 16 );
     STORE_FW( bPseudoHeader+32, iIcmpLen );
@@ -7088,7 +8590,7 @@ static DEVHND qeth_device_hndinfo =
         NULL                           /* Hercules resume            */
 };
 
-/* Libtool static name colision resolution */
+/* Libtool static name collision resolution */
 /* note : lt_dlopen will look for symbol & modulename_LTX_symbol */
 #if defined( HDL_USE_LIBTOOL )
 #define hdl_ddev hdtqeth_LTX_hdl_ddev

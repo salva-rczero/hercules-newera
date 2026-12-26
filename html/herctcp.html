@@ -255,7 +255,7 @@ configuration option --enable-setuid-hercifc=xxxxx:
 program by creating a permanent tunnel interface at Linux boot time,
 as described above.
 
-<h2>Enabling IP forwarding</h2>
+<h2><a name="forwarding">Enabling IP forwarding</a></h2>
 <p>
 You must ensure that your kernel is enabled for IP forwarding.
 Popular Linux distributions usually have a configuration option
@@ -268,6 +268,51 @@ to enable IP forwarding or routing:
 <li>If you cannot find this option in your distribution, the following
     command should work on any Linux 2.x and later kernel:
     <br><code>echo "1" > /proc/sys/net/ipv4/ip_forward</code>
+<li>On current Linux distributions, put the settings in a file in
+    <i><b>/etc/sysctl.d</b></i> whose name ends in <code>.conf</code>
+    (other files there are ignored), e.g.
+    <i><b>/etc/sysctl.d/60-forwarding.conf</b></i>:
+<pre>
+net.ipv4.ip_forward=1
+net.ipv6.conf.all.forwarding=1
+</pre>
+    and activate them with <code>sudo sysctl --system</code>.
+    Note that with IPv6 forwarding enabled, the Linux kernel ignores the
+    Router Advertisements on the host's own LAN interface, so the host may
+    lose its own IPv6 default route. If
+    <code>sysctl net.ipv6.conf.<em>eth0</em>.accept_ra</code> shows
+    <code>1</code>, add <code>net.ipv6.conf.<em>eth0</em>.accept_ra=2</code>
+    to that file (where <em>eth0</em> is the host's LAN interface). If it
+    shows <code>0</code>, NetworkManager or systemd-networkd handles them,
+    and nothing needs to be done.
+<li>On macOS, IP forwarding is enabled with
+    <br><code>sudo sysctl -w net.inet.ip.forwarding=1 net.inet6.ip6.forwarding=1</code>
+    <br>and checked with
+    <code>sysctl net.inet.ip.forwarding net.inet6.ip6.forwarding</code>.
+    To set it at every boot, a launch daemon can run the same command,
+    e.g. <i><b>/Library/LaunchDaemons/local.sysctl.forwarding.plist</b></i>:
+<pre>
+&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"&gt;
+&lt;plist version="1.0"&gt;
+&lt;dict&gt;
+    &lt;key&gt;Label&lt;/key&gt;
+    &lt;string&gt;local.sysctl.forwarding&lt;/string&gt;
+    &lt;key&gt;ProgramArguments&lt;/key&gt;
+    &lt;array&gt;
+        &lt;string&gt;/usr/sbin/sysctl&lt;/string&gt;
+        &lt;string&gt;-w&lt;/string&gt;
+        &lt;string&gt;net.inet.ip.forwarding=1&lt;/string&gt;
+        &lt;string&gt;net.inet6.ip6.forwarding=1&lt;/string&gt;
+    &lt;/array&gt;
+    &lt;key&gt;RunAtLoad&lt;/key&gt;
+    &lt;true/&gt;
+&lt;/dict&gt;
+&lt;/plist&gt;
+</pre>
+    which must be owned by <code>root:wheel</code> with mode
+    <code>644</code>, and can be started right away with
+    <code>sudo launchctl bootstrap system /Library/LaunchDaemons/local.sysctl.forwarding.plist</code>.
 </ul>
 
 <h2>Defining a route to Hercules TCP/IP</h2>
@@ -397,6 +442,252 @@ route add defaultroute gw 192.168.200.2
 <p>
 Linux/390 will autodetect the CTC devices E20 and E21
 at startup and will assign the interface name ctc0.
+
+<h2>Connecting a z/OS guest with the OSA (QETH) "tap" transport</h2>
+<p>
+z/OS supports OSA Layer&nbsp;3 only (OSA Layer&nbsp;2 is a z/VM and
+zLinux feature).  In Layer&nbsp;3 the OSA-Express itself performs the MAC
+addressing and the ARP processing on behalf of the guest: the guest
+negotiates what IBM calls the <i>IP assist</i> and then expects the card
+to resolve next-hop MAC addresses for it.  A plain TUN device has no ARP
+whatsoever, which is why a z/OS guest configured on top of it receives
+packets but never transmits any.
+<p>
+The <code>QETH</code> device therefore has an opt-in <code>tap</code>
+keyword which carries the guest traffic over a TAP (Ethernet) device
+bridged to the LAN and makes Hercules emulate the OSA Layer-3 IP assist
+(IP&nbsp;&rarr;&nbsp;MAC cache, ARP request/reply, optional default
+gateway).  See the <a href="hercconf.html#QETH">QETH</a> configuration
+section for the details of the keywords.
+<p>
+A minimal host configuration looks like this:
+<pre>
+1500.4 QETH ipaddr 10.0.2.200/24 hwaddr 02-00-00-11-10-00 mtu 1500
+           tap gateway 10.0.2.1 iface /dev/net/tun
+</pre>
+<p>
+The TAP device created by Hercules must be attached to a Linux bridge
+which is connected to the LAN segment that <code>10.0.2.0/24</code>
+belongs to.  Hercules needs read/write access to <code>/dev/net/tun</code>
+and the <code>CAP_NET_ADMIN</code> capability (or root) to configure the
+interface and the bridge port.
+<p>
+On the z/OS side the interface is defined as usual; just make sure that
+the default route points at the address given with <code>gateway</code>:
+<pre>
+INTERFACE OSA1500
+  DEFINE IPAQENET
+  CHPIDTYPE OSD
+  IPADDR 10.0.2.200/24
+  MTU 1500
+  PORTNAME OSAFE
+PRIMARYINTERFACE OSA1500
+BEGINROUTES
+  ROUTE 10.0.2.0   255.255.255.0 =  OSA1500L MTU 1500
+  ROUTE DEFAULT    10.0.2.1      OSA1500L MTU 1500
+ENDROUTES
+START OSA1500
+</pre>
+<p>
+After the interface is started, <code>NETSTAT DEVLINKS</code> should show
+both <code>BytesIn</code> and <code>BytesOut</code> advancing, and
+<code>ping</code> from the LAN must get replies.  Note that in this mode
+Hercules discards IPv6 frames; the default TUN transport does carry IPv6
+(see <a href="#ipv6">IPv6 with the QETH device</a>).
+
+<h2><a name="ipv6">IPv6 with the QETH device (Linux TUN, macOS utun)</a></h2>
+<p>
+With the default TUN transport (a Linux TUN device, or a utun device on
+macOS) a Layer&nbsp;3 QETH device carries IPv4 and IPv6 at the
+same time, so a guest can run a dual stack on a single OSA.  A real
+OSA-Express performs the IPv6 neighbor discovery on behalf of its guest;
+Hercules does the same, and acts as the guest's IPv6 router: it answers
+the guest's Neighbor and Router Solicitations, and sends a Router
+Advertisement every 200 seconds, which gives the guest its default router
+(the OSA's link-local address) and the <code>ipaddr6</code> prefix as
+on-link prefix.  No router advertisement daemon is needed on the host.
+See <a href="hercconf.html#QETH">QETH</a> <code>ipaddr6</code> for the
+details.  This was tested with z/VM&nbsp;7.3 TCP/IP.
+<p>
+The guest's link is a network of its own, routed by the host: give it a
+prefix of its own, preferably a <code>/64</code>, and not the prefix of
+the host's LAN.  (The LAN's hosts and router would look for the guest's
+addresses on the LAN itself, where nobody answers for them: macOS cannot
+proxy neighbor discovery for an address that is routed into a utun.
+On Linux the guest can use addresses from the LAN's own prefix instead,
+see <a href="#ipv6lan">The guest in the host's LAN</a>.)
+In the examples below <code>2001:db8:0:1::/64</code> is the host's LAN
+and <code>2001:db8:0:6::/64</code> the guest's link; with a prefix
+delegated by an internet provider (e.g. a <code>/56</code> or
+<code>/48</code>) one of its other <code>/64</code>s can be used, so that
+the guest can reach the internet as well.
+<p>
+The host (here with IPv4 address <code>192.168.1.24</code> and IPv6
+address <code>2001:db8:0:1::24</code> on the LAN):
+<pre>
+0E20-0E22  QETH  ipaddr 192.168.1.24  ipaddr6 2001:db8:0:6::24/64
+</pre>
+<ul>
+<li>Specify the <code>/64</code> on <code>ipaddr6</code>: on Linux it makes
+    the kernel route the guest's prefix into the TUN interface, and on
+    macOS it makes Hercules add that route to the utun interface.  Guest
+    addresses outside the prefix (e.g. a VIPA) get a host route into the
+    TUN or utun from Hercules while the guest has them.
+<li>IP forwarding must be enabled on the host, for IPv4 and IPv6 (see
+    <a href="#forwarding">Enabling IP forwarding</a>).
+<li>The other systems on the LAN need a route for the guest's prefix via the
+    host. The simplest way is a static route on the LAN's router (e.g.
+    <code>2001:db8:0:6::/64</code> via <code>2001:db8:0:1::24</code>), which
+    also gives the guest internet access when the router's firewall policy
+    allows it.  Use a stable address of the host as the next hop, not one
+    of its temporary (privacy) addresses.  Alternatively, the LAN's systems
+    themselves can be given that route, e.g. on macOS:
+    <br><code>sudo route -n add -inet6 2001:db8:0:6::/64 2001:db8:0:1::24</code>
+<li>Routes to networks behind the guest (e.g. second-level guests behind a
+    z/VM router) are not added by Hercules: add them on the host
+    (e.g. <code>sudo route -n add -inet6 <em>prefix</em>/64 -interface utun7</code>
+    on macOS, <code>sudo ip -6 route add <em>prefix</em>/64 dev tun2</code> on
+    Linux) and on the LAN's router.
+</ul>
+<p>
+The guest (z/VM TCP/IP):
+<pre>
+DEVICE  DEV@0E20    OSD 0E20  PRIROUTER  IPV6PRIROUTER
+LINK    OSDL3@0E20  QDIOETHERNET DEV@0E20 MTU 1500 IP ENABLEIPV6
+HOME
+  192.168.6.173          255.255.0.0    OSDL3@0E20
+  2001:db8:0:6::173                     OSDL3@0E20
+GATEWAY
+  DEFAULTNET  192.168.1.1   OSDL3@0E20  1500  0
+START DEV@0E20
+</pre>
+<ul>
+<li>Do <b>not</b> append a prefix size to the IPv6 HOME address: z/VM then
+    takes only the prefix from it and builds the interface identifier itself
+    from the OSA's MAC address, so the guest does not get the address that
+    is written there.
+<li>No IPv6 GATEWAY entry is needed: the default route comes from the
+    Router Advertisement.  <code>NETSTAT GATE</code> shows it, with flags
+    <code>UGA</code>, through the OSA's <code>FE80::</code> address, and
+    the <code>/64</code> as a direct route.
+</ul>
+<p>
+Once the device is up, the host shows its end of the link and the route
+to the guest's prefix:
+<pre>
+$ ifconfig utun7                                    (macOS)
+        inet6 2001:db8:0:6::24 prefixlen 64
+$ netstat -rn -f inet6 | grep 2001:db8:0:6
+2001:db8:0:6::/64          link#26   ...   utun7
+
+$ ip -6 route | grep 2001:db8:0:6                   (Linux)
+2001:db8:0:6::/64 dev tun2 proto kernel metric 256 pref medium
+</pre>
+
+<h3><a name="ipv6lan">The guest in the host's LAN</a></h3>
+<p>
+The guest's addresses can also come from the host LAN's own subnets, so
+that neither a prefix of its own nor routes on the LAN's router or
+systems are needed.  The LAN's systems then look for the guest's
+addresses on the LAN itself, with ARP (IPv4) and Neighbor Solicitations
+(IPv6), so the host has to answer for them there (proxy ARP and proxy
+NDP) and route the traffic into the TUN or utun.  The QETH
+<code>proxy</code> option makes Hercules do that for each address the
+guest registers, and withdraw it again when the guest deletes the address
+or stops (see <a href="hercconf.html#QETH">QETH</a> <code>proxy</code>).
+<ul>
+<li>IPv4: Linux and macOS.
+<li>IPv6: Linux only.  macOS cannot answer Neighbor Solicitations for an
+    address that is routed into a utun (<code>ndp -s ... proxy</code>
+    refuses such an address, and routing it afterwards replaces the proxy
+    entry), so on macOS the guest's IPv6 addresses need a prefix of their
+    own as described above.
+</ul>
+<p>
+In the examples below the host's LAN interface is the bridge
+<code>br0</code> (on a host without a bridge, e.g. <code>eth0</code>;
+<code>en0</code> on macOS), with IPv4 address <code>192.168.1.24/24</code>
+and IPv6 address <code>2001:db8:0:1::24/64</code>.  The guest's addresses
+are <code>192.168.1.173</code> and <code>2001:db8:0:1::173</code>, and
+its VIPA <code>192.168.1.241</code> and <code>2001:db8:0:1::241</code>.
+<p>
+The host (Linux), one QETH for IPv4 and IPv6 (e.g. z/VM):
+<pre>
+0E20-0E22  QETH  ipaddr 192.168.1.24  ipaddr6 2001:db8:0:1::1024  proxy br0
+</pre>
+or, for a guest with separate OSAs for IPv4 and IPv6 (e.g. a z/OS
+<code>IPAQENET</code> and <code>IPAQENET6</code> interface):
+<pre>
+0408-040A  QETH  ipaddr  192.168.1.24        proxy br0
+040C-040E  QETH  ipaddr6 2001:db8:0:1::1024  proxy br0
+</pre>
+<ul>
+<li>Give <code>ipaddr6</code> <b>no</b> prefix size (that is, a
+    <code>/128</code>).  With a <code>/64</code> from the LAN's prefix the
+    host would route the whole LAN prefix into the TUN, and could no
+    longer reach the LAN's other systems.  Without it, the host's address
+    on the TUN is a single address, and each guest address gets a host
+    route of its own into the TUN, which takes precedence over the LAN's
+    <code>/64</code>.  Use an address from the LAN's prefix that no
+    other system uses; it is not reached from the LAN.  The Router
+    Advertisement then gives the guest its default router, but no
+    on-link prefix.
+<li>IP forwarding must be enabled, for IPv4 and IPv6 (see
+    <a href="#forwarding">Enabling IP forwarding</a>), and on Linux proxy
+    NDP must be enabled on the LAN interface.  For example in
+    <i><b>/etc/sysctl.d/60-forwarding.conf</b></i>:
+<pre>
+net.ipv4.ip_forward=1
+net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.br0.proxy_ndp=1
+net.ipv4.neigh.br0.proxy_delay=0
+net.ipv6.neigh.br0.proxy_delay=0
+</pre>
+    The <code>proxy_delay</code> settings are optional: by default Linux
+    delays its proxy answers by up to 0.8 seconds, which shows up as a
+    slow first reply.
+<li>Instead of <code>proxy</code>, IPv4 alone can also be covered by
+    <code>net.ipv4.conf.br0.proxy_arp=1</code>, which makes Linux answer ARP
+    for every address it routes through another interface.
+</ul>
+<p>
+On macOS, the same IPv4 QETH with <code>proxy en0</code> publishes the
+guest's IPv4 addresses; the IPv6 QETH keeps a prefix of its own, routed
+to the host by the LAN's router (Hercules then warns with message
+HHC05113W if <code>proxy</code> is given there too).
+<p>
+The guest uses its LAN addresses directly, with the LAN's router as its
+IPv4 default gateway, e.g. for z/VM TCP/IP:
+<pre>
+HOME
+  192.168.1.173          255.255.255.0  OSDL3@0E20
+  2001:db8:0:1::173                     OSDL3@0E20
+GATEWAY
+  DEFAULTNET  192.168.1.1   OSDL3@0E20  1500  0
+</pre>
+The IPv6 default route again comes from the Router Advertisement.
+<p>
+Once the guest has registered its addresses, the host shows them as
+published:
+<pre>
+$ ip neigh show proxy                               (Linux)
+192.168.1.173 dev br0 proxy
+192.168.1.241 dev br0 proxy
+2001:db8:0:1::173 dev br0 proxy
+2001:db8:0:1::241 dev br0 proxy
+
+$ arp -an | grep published                          (macOS)
+? (192.168.1.173) at 1c:f6:4c:00:00:01 on en0 permanent published [ethernet]
+? (192.168.1.241) at 1c:f6:4c:00:00:01 on en0 permanent published [ethernet]
+</pre>
+<p>
+Only one host may publish a guest's addresses.  Hercules withdraws them
+when the guest or Hercules stops, but not if Hercules is killed: when
+moving a guest to another host, check the old one for entries left
+behind (<code>ip neigh show proxy</code>, <code>arp -an</code>) and
+remove them (<code>sudo ip neigh del proxy <em>address</em> dev br0</code>,
+<code>sudo arp -d <em>address</em></code>), or two hosts will answer for
+the same address.
 
 <h2>What to do if TUN/TAP doesn't work</h2>
 <p>

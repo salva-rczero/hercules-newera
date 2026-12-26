@@ -36,8 +36,8 @@ facility  code  test#   Instruction                                             
     vd       x   04     E63D VECTOR STORE RIGHTMOST WITH LENGTH                 VSTRL       VSI
     vd       x   09     E63F VECTOR STORE RIGHTMOST WITH LENGTH  (reg)          VSTRLR      VRS-d
     vd       x   10     E649 VECTOR LOAD IMMEDIATE DECIMAL                      VLIP        VRI-h
-    vd3      x          E64A VECTOR CONVERT TO DECIMAL (128)                    VCVDQ       VRI-j
-    vd3      x          E64E VECTOR CONVERT TO BINARY (128)                     VCVBQ       VRR-k
+    vd3      x   24     E64A VECTOR CONVERT TO DECIMAL (128)                    VCVDQ       VRI-j
+    vd3      x   23     E64E VECTOR CONVERT TO BINARY (128)                     VCVBQ       VRR-k
     vd       x   11     E650 VECTOR CONVERT TO BINARY (32)                      VCVB        VRR-i
     vd2      x   12     E651 VECTOR COUNT LEADING ZERO DIGITS                   VCLZDP      VRR-k
     vd       x   11     E652 VECTOR CONVERT TO BINARY (64)                      VCVBG       VRR-i
@@ -61,7 +61,7 @@ facility  code  test#   Instruction                                             
     vd2      x   18     E67C DECIMAL SCALE AND CONVERT AND SPLIT TO HFP         VSCSHP      VRR-b
     vd2      x   19     E67D VECTOR CONVERT HFP TO SCALED DECIMAL               VCSPH       VRR-j
     vd       x   05     E67E VECTOR SHIFT AND DIVIDE DECIMAL                    VSDP        VRI-f
-    vd3                 E67F VECTOR TEST ZONED                                  VTZ         VRI-l
+    vd3      x   22     E67F VECTOR TEST ZONED                                  VTZ         VRI-l
 
     The following E6 z/arch vector instructions are implemented in nnpa.c:
     nn                  E655 VECTOR FP CONVERT TO NNP                           VCNF        VRR-a
@@ -171,7 +171,7 @@ facility  code  test#   Instruction                                             
 //  intrinsics are defined for X64.
 
 //  future option for aarch64:
-//  sse2neon.h adds aarch64 Neon impelementations of X64 intrisics
+//  sse2neon.h adds aarch64 Neon implementations of X64 intrinsics
 //  to allow a single intrinsic implementation to be used.
 //  https://github.com/DLTcollab/sse2neon
 //
@@ -211,17 +211,6 @@ facility  code  test#   Instruction                                             
     #endif
 #endif
 
-/*-------------------------------------------------------------------*/
-/* 128 bit types                                                     */
-/*-------------------------------------------------------------------*/
-
-/*-------------------------------------------------------------------*/
-/* are the compiler 128 bit types available?                         */
-/*-------------------------------------------------------------------*/
-#if defined( __SIZEOF_INT128__ )
-    #define _USE_128_
-#endif
-
 /*===================================================================*/
 /* LOCAL Registers (saved vector registers)                          */
 /*     local vector registers ensure source input of a vector        */
@@ -247,7 +236,7 @@ typedef struct
     LOCAL_REGS* lregs = &locals;
 
 /*===================================================================*/
-/* Achitecture Independent Routines                                  */
+/* Architecture Independent Routines                                 */
 /*===================================================================*/
 
 #if !defined(_ZVECTOR2_ARCH_INDEPENDENT_)
@@ -303,7 +292,7 @@ static inline void dc_logmsg( const char * msg, decContext* set  )
 /* and function but with different register locations!               */
 /*                                                                   */
 /* The Local Vertor Register (copied VR) routines use 'lregs; as the */
-/* context and LV1, LV2, or LV3 coresponding to the instruction      */
+/* context and LV1, LV2, or LV3 corresponding to the instruction     */
 /* v1, v2, or v3.                                                    */
 /*                                                                   */
 /* The LOCALS() macro provides 3 local vector register saved areas   */
@@ -665,7 +654,7 @@ static inline bool  vr_packed_valid_sign_enhanced ( REGS* regs, int v1,
                 /* N>0 */
                 i = MAX_DECIMAL_DIGITS - dc;
                 j = i / 2;
-                if (!(dc & 1)) i++;
+
                 for ( ; i < MAX_DECIMAL_DIGITS && allzeros; i++)
                 {
                     if (i & 1)
@@ -745,7 +734,7 @@ static inline bool  vr_packed_valid ( REGS* regs, int v1 )
 /*      regs    CPU register context for VR access                   */
 /*      v1      vector register to check                             */
 /*      un      pointer to U128 field                                */
-/*      forcePositive   boolean to inicate whether the value should  */
+/*      forcePositive   boolean to indicate whether the value should */
 /*              forced to a positive value                           */
 /*                                                                   */
 /*-------------------------------------------------------------------*/
@@ -773,9 +762,9 @@ static inline U128 vr_to_U128( REGS* regs, int v1, bool forcePositive )
         else
             digit = PACKED_HIGH ( regs->VR_B( v1, packedix-- ) ) ;
 
-        /* increment curent digit and adjust scale */
-        /*      result += scale * digit;           */
-        /*      scale  *= 10;                      */
+        /* increment current digit and adjust scale */
+        /*      result += scale * digit;            */
+        /*      scale  *= 10;                       */
 
         if (digit != 0)
         {
@@ -839,7 +828,7 @@ static inline void vr_copy_to_vr(REGS* regs, int v1, int v2, int count)
 }
 
 /*-------------------------------------------------------------------*/
-/* Is a packed decimal vector register zero                          */
+/* Is a packed decimal vector register zero (sign is not checked)    */
 /*                                                                   */
 /* Input:                                                            */
 /*      regs    CPU register context for VR access                   */
@@ -848,18 +837,10 @@ static inline void vr_copy_to_vr(REGS* regs, int v1, int v2, int count)
 /*      true    all vr decimal packed digits are zero                */
 /*                                                                   */
 /*-------------------------------------------------------------------*/
-static inline bool vr_is_zero(REGS* regs, int v1)
+static inline bool vr_is_digits_zero(REGS* regs, int v1)
 {
-    int     i;                 /* loop index                         */
-
-    /* first 30 digits, two at a time */
-    for ( i = 0; i < VR_PACKED_SIGN; i ++)
-        if ( regs->VR_B( v1, i)  != 0 ) return false;
-
-    /* 31st digit */
-    if ( ( regs->VR_B( v1,  VR_PACKED_SIGN ) & 0xF0) != 0 ) return false;
-
-    return true;
+    return    regs->VR_D( v1, 0 ) == 0 &&
+            ( regs->VR_D( v1, 1 ) & 0xFFFFFFFFFFFFFFF0ull ) == 0 ;
 }
 
 /*-------------------------------------------------------------------*/
@@ -874,7 +855,7 @@ static inline bool vr_is_zero(REGS* regs, int v1)
 /*-------------------------------------------------------------------*/
 static inline bool vr_is_minus_zero(REGS* regs, int v1)
 {
-    if ( VR_HAS_MINUS_SIGN( v1 ) && vr_is_zero( regs, v1 ) )
+    if ( VR_HAS_MINUS_SIGN( v1 ) && vr_is_digits_zero( regs, v1 ) )
         return true;
 
     return false;
@@ -920,7 +901,7 @@ static inline int vr_leading_zero(REGS* regs, int v1)
 /*      regs    CPU register context for VR access                   */
 /*      v1      vector register to check                             */
 /*      dn      pointer to decNumber to save vector packed value     */
-/*      forcePositive   boolean to inicate whether the value should  */
+/*      forcePositive   boolean to indicate whether the value should */
 /*              forced to a positive value                           */
 /*                                                                   */
 /*-------------------------------------------------------------------*/
@@ -934,7 +915,7 @@ static inline void vr_to_decNumber( REGS* regs, int v1, decNumber* pdn, bool for
     decPackedToNumber(  (uint8_t *) &vr_bigEndian, sizeof( QW ), &scale, pdn );
 
     if (forcePositive && decNumberIsNegative( pdn ) )
-       pdn->bits &= ~( DECNEG );                   /* efficieny hack */
+       pdn->bits &= ~( DECNEG );                   /* efficiency hack */
 }
 
 /*-------------------------------------------------------------------*/
@@ -945,7 +926,7 @@ static inline void vr_to_decNumber( REGS* regs, int v1, decNumber* pdn, bool for
 /*      regs    CPU register context for VR access                   */
 /*      v1      vector register to check                             */
 /*      dn      pointer to decNumber to save vector packed value     */
-/*      forcePositive   boolean to inicate whether the value should  */
+/*      forcePositive   boolean to indicate whether the value should */
 /*              forced to a positive value                           */
 /*      rdc     result digit count: the number of rightmost digits   */
 /*              to load                                              */
@@ -1378,7 +1359,7 @@ static inline void hexNumberRound( hexNumber* hn, hexNumber* rhs, int numDigits 
     int hexTemp;                    /* temp hex digit                */
     int hnIndex;                    /* index to hn digit             */
 
-    if ( rhs->digits <= numDigits)    /* is rounding requied */
+    if ( rhs->digits <= numDigits)    /* is rounding required */
     {
         hexNumberCopy( hn, rhs);
         return;
@@ -1594,7 +1575,7 @@ static inline bool  zoned_valid_sign_enhanced (
 
     if (zsf == SS_BYTE)
     {
-        /* SS formated sign */
+        /* SS formatted sign */
         switch (stc)
         {
             case 2: /* STC = 010 */
@@ -1619,7 +1600,7 @@ static inline bool  zoned_valid_sign_enhanced (
 
     else
     {
-        /* SD formated sign */
+        /* SD formatted sign */
         sign = ZONED_SIGN( sign ) ;
         switch (stc)
         {
@@ -1685,7 +1666,7 @@ static inline bool  zoned_valid_sign_enhanced (
 
 
 /*===================================================================*/
-/* Achitecture Dependent Routines / Instructions                     */
+/* Architecture Dependent Routines / Instructions                    */
 /*===================================================================*/
 
 #if defined( FEATURE_148_VECTOR_ENH_FACILITY_2 )
@@ -1702,7 +1683,7 @@ DEF_INST( vector_load_byte_reversed_element_16 )
     ZVECTOR_CHECK (regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-    if (m3 > 7)         /* M3 > 7 => Specficitcation excp */
+    if (m3 > 7)         /* M3 > 7 => Specification excp */
         ARCH_DEP(program_interrupt) ( regs, PGM_SPECIFICATION_EXCEPTION );
 
     regs->VR_H( v1, m3 ) = bswap_16( ARCH_DEP( vfetch2 )( effective_addr2, b2, regs ) );
@@ -1723,7 +1704,7 @@ DEF_INST( vector_load_byte_reversed_element_64 )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-    if (m3 > 1)                    /* M3 > 1 => Specficitcation excp */
+    if (m3 > 1)                    /* M3 > 1 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     regs->VR_D( v1, m3 ) = bswap_64( ARCH_DEP( vfetch8 )( effective_addr2, b2, regs ) );
@@ -1744,7 +1725,7 @@ DEF_INST( vector_load_byte_reversed_element_32 )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-    if (m3 > 3)                    /* M3 > 3 => Specficitcation excp */
+    if (m3 > 3)                    /* M3 > 3 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     regs->VR_F( v1, m3 ) = bswap_32( ARCH_DEP( vfetch4 )( effective_addr2, b2, regs ) );
@@ -1765,7 +1746,7 @@ DEF_INST( vector_load_byte_reversed_element_and_zero )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-    /* M3= 0, 4, 5, 7-15 => Specficitcation excp */
+    /* M3= 0, 4, 5, 7-15 => Specification excp */
     if (m3 == 0 || m3 == 4 || m3 == 5 || m3 >=7 )
         ARCH_DEP(program_interrupt) ( regs, PGM_SPECIFICATION_EXCEPTION );
 
@@ -1861,7 +1842,7 @@ DEF_INST( vector_load_byte_reversed_elements )
         regs->VR_Q( v1 ) = bswap_128( ARCH_DEP( vfetch16 )( effective_addr2, b2, regs ) );
         break;
 
-    default:    /* M3= 0, 5-15 => Specficitcation excp */
+    default:    /* M3= 0, 5-15 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
         break;
     }
@@ -1883,7 +1864,7 @@ DEF_INST( vector_load_elements_reversed )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-    /* M3= 0, 5-15 => Specficitcation excp */
+    /* M3= 0, 5-15 => Specification excp */
     if (m3 == 0 || m3 >=5 )
         ARCH_DEP(program_interrupt) ( regs, PGM_SPECIFICATION_EXCEPTION );
 
@@ -1904,7 +1885,7 @@ DEF_INST( vector_load_elements_reversed )
             regs->VR_D( v1, (1 - i) ) = ARCH_DEP( vfetch8 )( effective_addr2 + i*8, b2, regs );
         break;
 
-    default:    /* M3= 0, 4-15 => Specficitcation excp */
+    default:    /* M3= 0, 4-15 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
         break;
     }
@@ -1925,7 +1906,7 @@ DEF_INST( vector_store_byte_reversed_element_16 )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-    if (m3 > 7)                    /* M3 > 7 => Specficitcation excp */
+    if (m3 > 7)                    /* M3 > 7 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     ARCH_DEP( vstore2 )( bswap_16( regs->VR_H( v1, m3 ) ), effective_addr2, b2, regs );
@@ -1946,7 +1927,7 @@ DEF_INST( vector_store_byte_reversed_element_64 )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-    if (m3 > 1)                    /* M3 > 1 => Specficitcation excp */
+    if (m3 > 1)                    /* M3 > 1 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     ARCH_DEP( vstore8 )( bswap_64( regs->VR_D( v1, m3 ) ), effective_addr2, b2, regs );
@@ -1967,7 +1948,7 @@ DEF_INST( vector_store_byte_reversed_element_32 )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK2( regs, x2, b2 );
 
-    if (m3 > 3)                    /* M3 > 3 => Specficitcation excp */
+    if (m3 > 3)                    /* M3 > 3 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     ARCH_DEP( vstore4 )( bswap_32( regs->VR_F( v1, m3 ) ), effective_addr2, b2, regs );
@@ -2010,7 +1991,7 @@ DEF_INST( vector_store_byte_reversed_elements )
         ARCH_DEP( vstore16 )( bswap_128( regs->VR_Q( v1 ) ), effective_addr2, b2, regs );
         break;
 
-    default:    /* M3= 0, 5-15 => Specficitcation excp */
+    default:    /* M3= 0, 5-15 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
         break;
     }
@@ -2049,7 +2030,7 @@ DEF_INST( vector_store_elements_reversed )
             ARCH_DEP( vstore8 )( regs->VR_D( v1, i ), effective_addr2 + (8 - i*8), b2, regs );
         break;
 
-    default:    /* M3= 0, 4-15 => Specficitcation excp */
+    default:    /* M3= 0, 4-15 => Specification excp */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
         break;
     }
@@ -2079,12 +2060,12 @@ DEF_INST( vector_pack_zoned )
     ZVECTOR_CHECK( regs );
     PER_ZEROADDR_XCHECK( regs, b2 );
 
-                                      /* i3 reserved bits 0-2 must be zero    */
-    if ( ( i3 & 0xE0 ) != 0 )         /*  not zero => Specficitcation excp    */
+                                      /* i3 reserved bits 0-2 must be zero  */
+    if ( ( i3 & 0xE0 ) != 0 )         /*  not zero => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     l2 = i3 & 0x1F;            /* Operand 2 Length Code (L2): Bits 3-7 */
-    if ( l2 > 30 )             /* L2 > 30 => Specficitcation excp      */
+    if ( l2 > 30 )             /* L2 > 30 => Specification excp        */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* get local copy; note: l2 is zoned length -1 */
@@ -2128,7 +2109,7 @@ DEF_INST( vector_load_rightmost_with_length )
     PER_ZEROADDR_XCHECK( regs, b2 );
 
     l2 = i3 & 0xF0;           /* i3 reserved bits 0-3 must be zero    */
-    if ( l2 != 0 )            /*  not zero => Specficitcation excp    */
+    if ( l2 != 0 )            /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     l2 = i3 & 0x0F;          /* Operand 2 Length Code (L2): Bits 4-7 */
@@ -2203,11 +2184,11 @@ DEF_INST( vector_unpack_zoned )
     PER_ZEROADDR_XCHECK( regs, b2 );
 
     l2 = i3 & 0xE0;           /* i3 reserved bits 0-2 must be zero    */
-    if ( l2 != 0 )             /*  not zero => Specficitcation excp    */
+    if ( l2 != 0 )             /*  not zero => Specification excp     */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     l2 = i3 & 0x1F;          /* Operand 2 Length Code (L2): Bits 3-7 */
-    if ( l2 > 30 )             /* L2 > 30 => Specficitcation excp      */
+    if ( l2 > 30 )             /* L2 > 30 => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* handle last zoned field - sign  & digit */
@@ -2251,7 +2232,7 @@ DEF_INST( vector_store_rightmost_with_length )
     PER_ZEROADDR_XCHECK( regs, b2 );
 
     l2 = i3 & 0xF0;           /* i3 reserved bits 0-3 must be zero    */
-    if ( l2 != 0 )            /*  not zero => Specficitcation excp    */
+    if ( l2 != 0 )            /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     l2 = i3 & 0x0F;          /* Operand 2 Length Code (L2): Bits 4-7 */
@@ -2401,14 +2382,14 @@ DEF_INST( vector_convert_to_decimal_128 )
     ZVECTOR_CHECK( regs );
 
                               /* i3 reserved bits 1-2 must be zero    */
-    if ( i3 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i3 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i3 parts */
     iom = (i3 & 0x80) ? true : false;
     rdc = (i3 & 0x1F);
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* m4 parts */
@@ -2444,7 +2425,7 @@ DEF_INST( vector_convert_to_decimal_128 )
     // U128_logmsg("VECTOR CONVERT TO DECIMAL (128): tempv2    ", tempv2);
     // U128_logmsg("VECTOR CONVERT TO DECIMAL (128): convert128", convert128);
 
-    /* do convertion to decimal digits */
+    /* do conversion to decimal digits */
     ten128 = U128_U64( 10 );
 
     for (i = 30, temp = rdc; temp >0 && i >= 0 && !U128_isZero( convert128 ); i--, temp--)
@@ -2463,7 +2444,8 @@ DEF_INST( vector_convert_to_decimal_128 )
     if (p1)
         regs->VR_B( v1, VR_PACKED_SIGN) |= 0x0F;   /* forces b'1111' positive sign */
     else
-        regs->VR_B( v1, VR_PACKED_SIGN) |= (possign) ? PREFERRED_PLUS :  PREFERRED_MINUS ;
+        /* if zero result, force b'1100' positive sign */
+        regs->VR_B( v1, VR_PACKED_SIGN) |= vr_is_digits_zero( regs, v1 ) ? PREFERRED_PLUS : ( (possign) ? PREFERRED_PLUS :  PREFERRED_MINUS) ;
 
     /* set condition code */
     if (cs)
@@ -2588,6 +2570,7 @@ DEF_INST( vector_convert_to_binary_32 )
     result = vr_to_U128( regs, v2, ( (lb) ? true : p2 ) );
 
     /* did overflow happen? */
+    overflow = false;
     if (lb)
         overflow = ( result.Q.D.L.D > (U64) UINT_MAX ) ? true : false;
     else
@@ -2595,11 +2578,19 @@ DEF_INST( vector_convert_to_binary_32 )
         if ( (p2) ? true : VR_HAS_PLUS_SIGN( v2 ) )
             overflow = ( result.Q.D.L.D > (U64) INT_MAX ) ? true : false;
         else
-            overflow = ( result.Q.D.L.D < (U64) INT_MIN ) ? true : false;
+        {
+            // special case: negative zero is not an overflow
+            if ( vr_is_digits_zero( regs, v2 ) )
+                overflow = false;
+            else
+                overflow = ( (S64) result.Q.D.L.D < (S64) INT_MIN ) ? true : false;
+        }
+
     }
 
-    /* CC and 32 bit results */
     //logmsg("... result=%16.16lX.%16.16lX \n", result.Q.D.H.D, result.Q.D.L.D);
+
+    /* CC and 32 bit results */
     if (orc && overflow)
         regs->GR_L(r1) = 0;
     else
@@ -2609,7 +2600,7 @@ DEF_INST( vector_convert_to_binary_32 )
 
     /* note: operation is completed before any fixed-point overflow exception */
     /* masked overflow? */
-    if ( !iom && overflow  && FOMASK(&regs->psw))
+    if ( !iom && overflow && FOMASK(&regs->psw))
     {
         regs->program_interrupt (regs, PGM_FIXED_POINT_OVERFLOW_EXCEPTION);
     }
@@ -2668,7 +2659,7 @@ DEF_INST( vector_count_leading_zero_digits )
     if (cs)
     {
         isNeg = VR_HAS_MINUS_SIGN( v2 );
-        isZero = vr_is_zero( regs, v2 );
+        isZero = vr_is_digits_zero( regs, v2 );
         valid = valid_decimals2 && valid_sign2;
 
         cc = 3; /* invalid */
@@ -2760,6 +2751,7 @@ DEF_INST( vector_convert_to_binary_64 )
     result = vr_to_U128( regs, v2, ( (lb) ? true : p2 ) );
 
     /* did overflow happen? */
+    overflow = false;
     if (lb)
         overflow = ( result.Q.D.H.D != 0 );
     else
@@ -2767,11 +2759,18 @@ DEF_INST( vector_convert_to_binary_64 )
         if ( (p2) ? true : VR_HAS_PLUS_SIGN( v2 ) )
             overflow = ( result.Q.D.H.D != 0 )        || ( (result.Q.D.L.D & 0x8000000000000000ULL) != 0 );
         else
-            overflow = ( result.Q.D.H.D != (U64) -1 ) || ( (result.Q.D.L.D & 0x8000000000000000ULL) == 0 );
+        {
+            // special case: negative zero is not an overflow
+            if ( vr_is_digits_zero( regs, v2 ) )
+                overflow = false;
+            else
+                overflow = ( result.Q.D.H.D != (U64) -1 ) || ( (result.Q.D.L.D & 0x8000000000000000ULL) == 0 );
+        }
     }
 
-    /* CC and 64 bit results */
     //logmsg("... result=%16.16lX.%16.16lX \n", result.Q.D.H.D, result.Q.D.L.D);
+
+    /* CC and 64 bit results */
     if (orc && overflow)
         regs->GR_G(r1) = 0;
     else
@@ -2781,7 +2780,7 @@ DEF_INST( vector_convert_to_binary_64 )
 
     /* note: operation is completed before any fixed-point overflow exception */
     /* masked overflow? */
-    if ( !iom && overflow  && FOMASK(&regs->psw))
+    if ( !iom && overflow && FOMASK(&regs->psw))
     {
         regs->program_interrupt (regs, PGM_FIXED_POINT_OVERFLOW_EXCEPTION);
     }
@@ -2835,7 +2834,7 @@ DEF_INST( vector_unpack_zoned_high )
     /* local v2 */
     VR_SAVE_LOCAL( LV2, v2 );
 
-    /* set siggnificant zone digit to zero */
+    /* set significant zone digit to zero */
     regs->VR_B( v1, 0 )  = 0xF0;
 
     /* 14 decimals */
@@ -2882,7 +2881,7 @@ DEF_INST( vector_convert_to_decimal_32 )
     ZVECTOR_CHECK( regs );
 
                               /* i3 reserved bits 1-2 must be zero    */
-    if ( i3 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i3 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i3 parts */
@@ -2892,7 +2891,7 @@ DEF_INST( vector_convert_to_decimal_32 )
     if (iom && !FACILITY_ENABLED( 152_VECT_PACKDEC_ENH, regs ))
         ARCH_DEP(program_interrupt)( regs, PGM_SPECIFICATION_EXCEPTION );
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
 
@@ -2931,7 +2930,7 @@ DEF_INST( vector_convert_to_decimal_32 )
     /* start with zero vector */
     SET_VR_ZERO( v1 );
 
-    /* do convertion to decimal digits */
+    /* do conversion to decimal digits */
     for (i = 30, temp = rdc; temp > 0 && i >= 0 && convert > 0; i--, temp--)
     {
         digit = convert % 10;
@@ -2940,7 +2939,7 @@ DEF_INST( vector_convert_to_decimal_32 )
         regs->VR_B( v1, i / 2) |=  ( i & 1) ? digit : digit << 4;
     }
 
-    overflow = convert > 0;     /* did not convert all (rdc limited rersult) */
+    overflow = convert > 0;     /* did not convert all (rdc limited result) */
 
     /* set sign */
     if (p1)
@@ -2993,7 +2992,7 @@ DEF_INST( vector_shift_and_round_decimal )
     ZVECTOR_CHECK( regs );
 
                                   /* i3 reserved bits 1-2 must be zero    */
-    if ( i3 & 0x60 )              /*  not zero => Specficitcation excp    */
+    if ( i3 & 0x60 )              /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i3 parts */
@@ -3011,7 +3010,7 @@ DEF_INST( vector_shift_and_round_decimal )
     drd   = (i4 & 0x80) ? true : false;
     /* note: shamt is signed 7 bit field... */
     shamt = (i4 & 0x7F);
-    shamt = (shamt  > 0x4F ) ? (shamt | 0x80) : shamt;
+    shamt = (shamt  > 0x3F ) ? (shamt | 0x80) : shamt;
 
     /* m5 parts */
     p2 = (m5 & 0x08) ? true : false;
@@ -3067,7 +3066,7 @@ DEF_INST( vector_shift_and_round_decimal )
         decNumberShift(&dnv1, &dnv2, &dnshift, &set);
     }
 
-    // logmsg("... shamt=%d, rdc= %d, drd=%d, p1=%d, p2=%d \n",shamt, rdc, drd, p1, p2);
+    // logmsg("... i4=%d, shamt=%d, rdc= %d, drd=%d, p1=%d, p2=%d \n",i4, shamt, rdc, drd, p1, p2);
     // dn_logmsg("dnv2: ", &dnv2);
     // dn_logmsg("dnshift: ", &dnshift);
     // dn_logmsg("dnv1: ", &dnv1);
@@ -3121,7 +3120,7 @@ DEF_INST( vector_convert_to_decimal_64 )
     ZVECTOR_CHECK( regs );
 
                               /* i3 reserved bits 1-2 must be zero    */
-    if ( i3 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i3 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i3 parts */
@@ -3131,7 +3130,7 @@ DEF_INST( vector_convert_to_decimal_64 )
     if (iom && !FACILITY_ENABLED( 152_VECT_PACKDEC_ENH, regs ))
         ARCH_DEP(program_interrupt)( regs, PGM_SPECIFICATION_EXCEPTION );
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* m4 parts */
@@ -3166,7 +3165,7 @@ DEF_INST( vector_convert_to_decimal_64 )
 
     //logmsg("VECTOR CONVERT TO DECIMAL (64): lb=%d, reg64=%lX, convert=%ld, convert=%lx \n", lb, reg64, convert, convert);
 
-    /* do convertion to decimal digits */
+    /* do conversion to decimal digits */
     for (i = 30, temp = rdc; temp >0 && i >= 0 && convert > 0; i--, temp--)
     {
         digit = convert % 10;
@@ -3175,7 +3174,7 @@ DEF_INST( vector_convert_to_decimal_64 )
         regs->VR_B( v1, i / 2) |=  ( i & 1) ? digit : digit << 4;
     }
 
-    overflow = convert > 0;     /* did not convert all (rdc limited rersult) */
+    overflow = convert > 0;     /* did not convert all (rdc limited result) */
 
     /* set sign */
     if (p1)
@@ -3231,7 +3230,7 @@ DEF_INST( vector_perform_sign_operation_decimal )
     ZVECTOR_CHECK( regs );
 
                               /* i3 reserved bits 1-2 must be zero    */
-    if ( i3 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i3 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i3 parts */
@@ -3241,7 +3240,7 @@ DEF_INST( vector_perform_sign_operation_decimal )
     if (iom && !FACILITY_ENABLED( 152_VECT_PACKDEC_ENH, regs ))
         ARCH_DEP(program_interrupt)( regs, PGM_SPECIFICATION_EXCEPTION );
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -3290,7 +3289,7 @@ DEF_INST( vector_perform_sign_operation_decimal )
     /* initialize V1 */
     lv_copy_to_vr( regs, v1, lregs, LV2, rdc );
     overflow = lv_leading_zero(lregs , LV2) < (MAX_DECIMAL_DIGITS - rdc);
-    isZero = vr_is_zero(regs, v1);
+    isZero = vr_is_digits_zero(regs, v1);
 
     /* programmer note: letting compiler optimize the following! */
     switch (so)
@@ -3298,7 +3297,7 @@ DEF_INST( vector_perform_sign_operation_decimal )
         case 0x00:                     /* 00 (maintain)       */
         {
             if (ps)
-            {   /* PS==1; Perserve Sign*/
+            {   /* PS==1; Preserve Sign*/
                 if (isZero)
                 {
                         { cc = 0; break;  }
@@ -3316,7 +3315,7 @@ DEF_INST( vector_perform_sign_operation_decimal )
                 }
             }
             else
-            {   /* PS==0; Perserve Sign*/
+            {   /* PS==0; Preserve Sign*/
                 if (isZero)
                 {
                 if ( LV_HAS_PLUS_SIGN( LV2 ) && pc )
@@ -3604,7 +3603,7 @@ DEF_INST( vector_pack_zoned_register )
     int     temp_rdc;          /* temp of rdc                        */
     U8      zoned[32];         /* intermediate zoned decimal         */
     U8      packed_sign;       /* sign for packed vector             */
-    QW      tempVR;            /* temp vector regiter sized field    */
+    QW      tempVR;            /* temp vector register sized field   */
     bool    valid_sign;        /* is sign valid?                     */
     bool    valid_decimals;    /* are decimals valid?                */
     BYTE    cc;                /* condition code                     */
@@ -3614,14 +3613,14 @@ DEF_INST( vector_pack_zoned_register )
     ZVECTOR_CHECK( regs );
 
                               /* i4 reserved bits 1-2 must be zero    */
-    if ( i4 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
     iom = (i4 & 0x80) ? true : false;
     rdc = (i4 & 0x1F);
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* m5 parts */
@@ -3696,11 +3695,11 @@ DEF_INST( vector_pack_zoned_register )
         regs->psw.cc = cc;
     }
 
-    /* note: operation is completed before any fixed-point overflow exception */
+    /* note: operation is completed before any decimal overflow exception */
     /* masked overflow? */
-    if ( !iom && overflowed  && FOMASK(&regs->psw))
+    if ( !iom && overflowed  && DOMASK(&regs->psw))
     {
-        regs->program_interrupt (regs, PGM_FIXED_POINT_OVERFLOW_EXCEPTION);
+        regs->program_interrupt (regs, PGM_DECIMAL_OVERFLOW_EXCEPTION);
     }
 
     ZVECTOR_END( regs );
@@ -3734,14 +3733,14 @@ DEF_INST( vector_add_decimal )
     decNumber dnv1;            /* v1 as decNumber                    */
     decNumber dnv2;            /* v2 as decNumber                    */
     decNumber dnv3;            /* v3 as decNumber                    */
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRI_F( inst, regs, v1, v2, v3, m5, i4 );
 
     ZVECTOR_CHECK( regs );
 
                                /* i4 reserved bits 1-2 must be zero    */
-    if ( i4 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x60 )          /*  not zero => Specification excp       */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -3751,7 +3750,7 @@ DEF_INST( vector_add_decimal )
     if (iom && !FACILITY_ENABLED( 152_VECT_PACKDEC_ENH, regs ))
         ARCH_DEP(program_interrupt)( regs, PGM_SPECIFICATION_EXCEPTION );
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* m5 parts */
@@ -3839,14 +3838,14 @@ DEF_INST( vector_shift_and_round_decimal_register )
     decNumber dnv2;            /* v2 as decNumber                    */
     decNumber dntemp;          /* temp decNumber                     */
     decNumber dnshift;         /* -shamt as decNumber (note:negative)*/
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRI_F( inst, regs, v1, v2, v3, m5, i4 );
 
     ZVECTOR_CHECK( regs );
 
                                   /* i3 reserved bit 2 must be zero      */
-    if ( i4 & 0x20 )              /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x20 )              /*  not zero => Specification excp     */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -3975,14 +3974,14 @@ DEF_INST( vector_subtract_decimal )
     decNumber dnv1;            /* v1 as decNumber                    */
     decNumber dnv2;            /* v2 as decNumber                    */
     decNumber dnv3;            /* v3 as decNumber                    */
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRI_F( inst, regs, v1, v2, v3, m5, i4 );
 
     ZVECTOR_CHECK( regs );
 
                               /* i4 reserved bits 1-2 must be zero    */
-    if ( i4 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -3992,7 +3991,7 @@ DEF_INST( vector_subtract_decimal )
     if (iom && !FACILITY_ENABLED( 152_VECT_PACKDEC_ENH, regs ))
         ARCH_DEP(program_interrupt)( regs, PGM_SPECIFICATION_EXCEPTION );
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* m5 parts */
@@ -4102,7 +4101,7 @@ DEF_INST( decimal_scale_and_convert_to_hfp )
     }
 
     /* zero check */
-    if ( vr_is_zero( regs, v2) )
+    if ( vr_is_digits_zero( regs, v2) )
     {
         SET_VR_ZERO( v1 );          /* true zero; all formats */
 
@@ -4142,7 +4141,7 @@ DEF_INST( decimal_scale_and_convert_to_hfp )
             case 2: roundDigits = SHORT_FLOAT_NUM_DIGITS; break;        /* short HFP    */
             case 3: roundDigits = LONG_FLOAT_NUM_DIGITS; break;         /* long HFP     */
             case 4: roundDigits = EXTENDED_FLOAT_NUM_DIGITS; break;     /* extended HFP */
-                                                             /* avoid compiler warining */
+                                                             /* avoid compiler warning */
             default: roundDigits = DECNUMDIGITS;                        /* reserved     */
         }
         hexNumberRound(&hNum, &htemp, roundDigits);
@@ -4208,7 +4207,7 @@ DEF_INST( vector_compare_decimal )
     decNumber dnv1;            /* v1 as decNumber                    */
     decNumber dnv2;            /* v2 as decNumber                    */
     decNumber dncompared;      /* compared as decNumber              */
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRR_H(inst, regs, v1, v2, m3);
 
@@ -4269,14 +4268,14 @@ DEF_INST( vector_multiply_decimal )
     decNumber dnv1;            /* v1 as decNumber                    */
     decNumber dnv2;            /* v2 as decNumber                    */
     decNumber dnv3;            /* v3 as decNumber                    */
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRI_F( inst, regs, v1, v2, v3, m5, i4 );
 
     ZVECTOR_CHECK( regs );
 
                               /* i4 reserved bits 1-2 must be zero    */
-    if ( i4 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -4286,7 +4285,7 @@ DEF_INST( vector_multiply_decimal )
     if (iom && !FACILITY_ENABLED( 152_VECT_PACKDEC_ENH, regs ))
         ARCH_DEP(program_interrupt)( regs, PGM_SPECIFICATION_EXCEPTION );
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* m5 parts */
@@ -4371,14 +4370,14 @@ DEF_INST( vector_multiply_and_shift_decimal )
     decNumber dnv3;            /* v3 as decNumber                    */
     decNumber dnproduct;       /* (v2 * v3) as decNumber             */
     decNumber dnshift;         /* -shamt as decNumber (note:negative)*/
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRI_F( inst, regs, v1, v2, v3, m5, i4 );
 
     ZVECTOR_CHECK( regs );
 
                               /* i4 reserved bits 1-2 must be zero    */
-    if ( i4 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -4474,14 +4473,14 @@ DEF_INST( vector_divide_decimal )
     decNumber dnv1;            /* v1 as decNumber                    */
     decNumber dnv2;            /* v2 as decNumber                    */
     decNumber dnv3;            /* v3 as decNumber                    */
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRI_F( inst, regs, v1, v2, v3, m5, i4 );
 
     ZVECTOR_CHECK( regs );
 
                               /* i4 reserved bits 1-2 must be zero    */
-    if ( i4 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -4491,7 +4490,7 @@ DEF_INST( vector_divide_decimal )
     if (iom && !FACILITY_ENABLED( 152_VECT_PACKDEC_ENH, regs ))
         ARCH_DEP(program_interrupt)( regs, PGM_SPECIFICATION_EXCEPTION );
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* m5 parts */
@@ -4577,14 +4576,14 @@ DEF_INST( vector_remainder_decimal )
     decNumber dnv1;            /* v1 as decNumber                    */
     decNumber dnv2;            /* v2 as decNumber                    */
     decNumber dnv3;            /* v3 as decNumber                    */
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRI_F( inst, regs, v1, v2, v3, m5, i4 );
 
     ZVECTOR_CHECK( regs );
 
                               /* i4 reserved bits 1-2 must be zero    */
-    if ( i4 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -4594,7 +4593,7 @@ DEF_INST( vector_remainder_decimal )
     if (iom && !FACILITY_ENABLED( 152_VECT_PACKDEC_ENH, regs ))
         ARCH_DEP(program_interrupt)( regs, PGM_SPECIFICATION_EXCEPTION );
 
-    if ( rdc == 0 )          /* zero rdc => Specficitcation excp    */
+    if ( rdc == 0 )          /* zero rdc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* m5 parts */
@@ -4624,7 +4623,7 @@ DEF_INST( vector_remainder_decimal )
     if ( decNumberIsZero( &dnv3 ) )
         ARCH_DEP(program_interrupt) (regs, PGM_DECIMAL_DIVIDE_EXCEPTION);
 
-    /* get remander */
+    /* get remainder */
     zn_ContextDefault( &set );
     decNumberRemainder( &dnv1,  &dnv2, &dnv3, &set );
 
@@ -4696,7 +4695,7 @@ DEF_INST(decimal_scale_and_convert_and_split_to_hfp )
     }
 
     /* zero check */
-    if ( vr_is_zero( regs, v2) )
+    if ( vr_is_digits_zero( regs, v2) )
     {
         SET_VR_ZERO( v1 );          /* true zeros */
 
@@ -4855,14 +4854,14 @@ DEF_INST( vector_shift_and_divide_decimal )
     decNumber dnv3;            /* v3 as decNumber                    */
     decNumber dnshift;         /* shamt as decNumber                 */
     decNumber dntemp;          /* temp decNumber                     */
-    decContext set;            /* zn default contect                 */
+    decContext set;            /* zn default context                 */
 
     VRI_F( inst, regs, v1, v2, v3, m5, i4 );
 
     ZVECTOR_CHECK( regs );
 
                               /* i4 reserved bits 1-2 must be zero    */
-    if ( i4 & 0x60 )          /*  not zero => Specficitcation excp    */
+    if ( i4 & 0x60 )          /*  not zero => Specification excp      */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* i4 parts */
@@ -4984,7 +4983,7 @@ DEF_INST( vector_test_zoned )
 
     // logmsg("VTZ: i3=%d, ssc: %d, ls: %d, dsc: %d, stc: %d, dc: %d\n", i3, ssc, ls, dsc, stc, dc);
 
-    if ( dc == 0 )          /* zero dc => Specficitcation excp    */
+    if ( dc == 0 )          /* zero dc => Specification excp    */
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
     /* validation depends on the type of zoned format   */
@@ -5064,7 +5063,7 @@ DEF_INST( vector_test_zoned )
     else if ( ssc == 0 && ls == 1 )
     {   /* ELS-type-zoned format */
         zsf = SD_BYTE;
-        sign = SV_B( temp, 31 - dc );    //imbedded sign
+        sign = SV_B( temp, 32 - dc );    //imbedded sign
 
         /* validate digits & check isZero */
         /* sign byte */

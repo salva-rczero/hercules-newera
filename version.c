@@ -171,8 +171,10 @@ static const char *build_info[] = {
      "Visual Studio 2017"
 #elif _MSC_VER >= VS2019  && _MSC_VER < VS2022
      "Visual Studio 2019"
-#elif _MSC_VER >= VS2022
-     "Visual Studio 2022"
+#elif _MSC_VER >= VS2022  && _MSC_VER < VS2026
+    "Visual Studio 2022"
+#elif _MSC_VER >= VS2026
+    "Visual Studio 2026"
 #else
      "Visual C"
 #endif
@@ -707,7 +709,12 @@ static const char *build_info[] = {
 
 
 //---------------------------------------------------------------------
-// Fishtest:  log 'featall.h' Research/Workaround build options
+//       Log 'featall.h' Research/Workaround build options...
+//---------------------------------------------------------------------
+//  FIXME: These are/were supposed to only be temporary, and then
+//  eventually removed and made permanent once we verified they
+//  were correct.
+//---------------------------------------------------------------------
 
 #if defined( OPTION_USE_SKAIP_AS_LOCK )         // Use SKAIP as lock, not RCP
     "With    OPTION_USE_SKAIP_AS_LOCK",
@@ -803,7 +810,7 @@ DLL_EXPORT int  get_buildinfo_strings(const char*** pppszBldInfoStr)
 static void display_str( FILE* f, int httpfd, const char* str )
 {
     if (f != stdout)
-        if (httpfd)
+        if (httpfd >= 0)
             hprintf( httpfd, "%s\n", str );
         else
             fprintf( f, "%s\n", str );

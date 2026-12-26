@@ -24,7 +24,7 @@
 
 
 /*-------------------------------------------------------------------*/
-/* Other miscellanous constants                                      */
+/* Other miscellaneous constants                                     */
 /*-------------------------------------------------------------------*/
 #define OSA_GROUP_SIZE          3     /* Devices per OSA Adapter     */
 #define OSA_PORTNO              0     /* OSA Port Number             */
@@ -33,11 +33,6 @@
 #define OSA_MAXMAC             32     /* Max supported MAC addresses */
 #define OSA_TIMEOUTUS       50000     /* Read select timeout (usecs) */
 
-#define QTOKEN1        0xD8C5E3F1     /* QETH token 1 (QET1 ebcdic)  */
-#define QTOKEN2        0xD8C5E3F2     /* QETH token 2 (QET2 ebcdic)  */
-#define QTOKEN3        0xD8C5E3F3     /* QETH token 3 (QET3 ebcdic)  */
-#define QTOKEN4        0xD8C5E3F4     /* QETH token 4 (QET4 ebcdic)  */
-#define QTOKEN5        0xD8C5E3F5     /* QETH token 5 (QET5 ebcdic)  */
 #define QUCLEVEL       0xC8D9C3F1     /* Microcode level ("HRC1")    */
 
 
@@ -160,6 +155,28 @@ typedef struct _OSA_IPV6 {
 
 
 /*-------------------------------------------------------------------*/
+/* ARP cache entry (opt-in TAP+bridge mode, keyword 'tap')           */
+/*-------------------------------------------------------------------*/
+#define QETH_ARP_MAX 32
+typedef struct _QETH_ARP_ENTRY {
+        BYTE    ip[4];
+        BYTE    mac[IFHWADDRLEN];
+        int     valid;
+} QETH_ARP_ENTRY;
+
+/* Packets awaiting ARP resolution (opt-in l2tap mode)               */
+#define QETH_ARP_PEND_MAX  8
+#define QETH_ARP_RETRY_MAX 3         /* ARP requests per next-hop     */
+typedef struct _QETH_ARP_PEND {
+        BYTE    nh[4];              /* next-hop IP awaiting MAC      */
+        BYTE*   ip;                 /* buffered IP packet            */
+        int     len;                /* buffered IP packet length     */
+        int     tries;              /* ARP requests sent for nh      */
+        U32     seq;                /* insertion order (aging)       */
+} QETH_ARP_PEND;
+
+
+/*-------------------------------------------------------------------*/
 /* OSA Group Structure                                               */
 /*-------------------------------------------------------------------*/
 typedef struct _OSA_GRP {
@@ -181,9 +198,14 @@ typedef struct _OSA_GRP {
     char *ttipaddr;             /* IPv4 address of the interface     */
     char *ttpfxlen;             /* IPv4 Prefix length of interface   */
     char *ttnetmask;            /* IPv4 Netmask of the interface     */
+    char *ttgateway;            /* IPv4 default gateway (l2tap mode) */
 
     char *ttipaddr6;            /* IPv6 address of the interface     */
     char *ttpfxlen6;            /* IPv6 Prefix length of interface   */
+
+    char *ttproxy;              /* Host LAN interface on which the   */
+                                /* guest's addresses are published   */
+                                /* (proxy ARP/NDP), or NULL          */
 
     char *ttchpid;              /* chpid                             */
 
@@ -192,15 +214,25 @@ typedef struct _OSA_GRP {
                                 /* contains the binary equivalent of */
                                 /* the ttipaddr string.              */
     BYTE  confpfxmask4[4];      /* IPv4 prefix mask in network order */
+    BYTE  confgateway4[4];      /* IPv4 default gateway (l2tap mode) */
     BYTE  confipaddr6[16];      /* IPv6 address of the interface in  */
                                 /* network byte order. This variable */
                                 /* contains the binary equivalent of */
                                 /* the ttipaddr6 string.             */
     BYTE  confpfxmask6[16];     /* IPv6 prefix mask (zeroes then ff) */
+    BYTE  tunpeer4[4];          /* Guest IPv4 address used as the    */
+                                /* TUN point-to-point destination    */
+    BYTE  tunpeer4set;          /* 1 = tunpeer4 is set (TUN, utun)   */
+    time_t ra_last;             /* Last unsolicited IPv6 Router      */
+                                /* Advertisement (0 = none yet)      */
 
  OSA_IPV4 ipaddr4[OSA_MAXIPV4]; /* Locally recognised IPv4 addresses */
  OSA_IPV6 ipaddr6[OSA_MAXIPV6]; /* Locally recognised IPv6 addresses */
  OSA_MAC  mac    [OSA_MAXMAC];  /* Locally recognised MAC  addresses */
+
+ QETH_ARP_ENTRY arp[QETH_ARP_MAX]; /* ARP cache (l2tap mode)        */
+ QETH_ARP_PEND arppend[QETH_ARP_PEND_MAX]; /* waiting for ARP (l2tap) */
+ U32   arpseq;               /* ARP pending queue aging counter   */
 
     int   promisc;              /* Adapter is in promiscuous mode    */
 
@@ -219,14 +251,14 @@ typedef struct _OSA_GRP {
                                     /* (i.e. the messages presented  */
                                     /* to or accepted from the QETH  */
                                     /* devices in network byte order */
-                                    /* Note: a maximun of 256 bytes  */
+                                    /* Note: a maximum of 256 bytes  */
                                     /* is displayed)                 */
 #define DBGQETHEXPAND   0x00000004  /* Data expanded                 */
                                     /* (i.e. the messages presented  */
                                     /* to or accepted from the QETH  */
                                     /* devices in network byte order */
                                     /* showing the MPC_TH etc.       */
-                                    /* Note: a maximun of 64 bytes   */
+                                    /* Note: a maximum of 64 bytes   */
                                     /* of data is displayed)         */
 #define DBGQETHUPDOWN   0x00000010  /* Connection up and down        */
 #define DBGQETHCCW      0x00000020  /* CCWs executed                 */
@@ -237,6 +269,7 @@ typedef struct _OSA_GRP {
 #define DBGQETHQUEUES   0x00000400  /* Queues                        */
 
     int   l3;                   /* Adapter in layer 3 mode           */
+    int   l2tap;                /* Opt-in: TAP+bridge transport      */
     int   rdpack;               /* Adapter in read packing mode      */
     int   wrpack;               /* Adapter in write packing mode     */
     int   iqPCI;                /* Input  Queue PCI was requested    */
@@ -261,6 +294,12 @@ typedef struct _OSA_GRP {
     U16   uMTU;                 /* MTU of the interface              */
 #define QETH_MIN_MTU   60       /* Minimum MTU size                  */
 #define QETH_DEF_MTU   "1500"   /* Default MTU size                  */
+
+    BYTE  htissue[4];           /* Host token issuer                 */
+    BYTE  htcmfilt[4];          /* Host token cm filter              */
+    BYTE  htcmconn[4];          /* Host token cm connection          */
+    BYTE  htulpfilt[4];         /* Host token ulp filter             */
+    BYTE  htulpconn[4];         /* Host token ulp connection         */
 
     BYTE  gtissue[4];           /* Guest token issuer                */
     BYTE  gtcmfilt[4];          /* Guest token cm filter             */
@@ -288,25 +327,19 @@ typedef struct _OSA_GRP {
 
 
 /*-------------------------------------------------------------------*/
-/* Pack below OSA Layer headers to byte boundary...                  */
-/*-------------------------------------------------------------------*/
-
-#undef ATTRIBUTE_PACKED
-#if defined(_MSVC_)
- #pragma pack(push)
- #pragma pack(1)
- #define ATTRIBUTE_PACKED
-#else
- #define ATTRIBUTE_PACKED __attribute__((packed))
-#endif
-
-
-/*-------------------------------------------------------------------*/
 /* OSA Layer 2 Header                                                */
 /*-------------------------------------------------------------------*/
-struct OSA_HDR2 {
+PACKED(struct _OSA_HDR2 {
 /*000*/ BYTE    id;             /* Packet Id                         */
 /*001*/ BYTE    flags[3];       /*                                   */
+/*004*/ BYTE    portno;         /*                                   */
+/*005*/ BYTE    hdrlen;         /*                                   */
+/*006*/ HWORD   pktlen;         /*                                   */
+/*008*/ HWORD   seqno;          /*                                   */
+/*00A*/ HWORD   vlanid;         /*                                   */
+/*00C*/ FWORD   resv00c[5];     /*                                   */
+/*020*/ });
+
 #define HDR2_FLAGS0_PASSTHRU    0x10
 #define HDR2_FLAGS0_IPV6        0x80
 #define HDR2_FLAGS0_CASTMASK    0x07
@@ -319,23 +352,25 @@ struct OSA_HDR2 {
 #define HDR2_FLAGS2_BROADCAST   0x02
 #define HDR2_FLAGS2_UNICAST     0x03
 #define HDR2_FLAGS2_VLAN        0x04
-/*004*/ BYTE    portno;         /*                                   */
-/*005*/ BYTE    hdrlen;         /*                                   */
-/*006*/ HWORD   pktlen;         /*                                   */
-/*008*/ HWORD   seqno;          /*                                   */
-/*00A*/ HWORD   vlanid;         /*                                   */
-/*00C*/ FWORD   resv00c[5];     /*                                   */
-/*020*/ } ATTRIBUTE_PACKED;
-
-typedef struct OSA_HDR2 OSA_HDR2;
+typedef struct _OSA_HDR2 OSA_HDR2;
 
 
 /*-------------------------------------------------------------------*/
 /* OSA Layer 3 Header                                                */
 /*-------------------------------------------------------------------*/
-struct OSA_HDR3 {
+PACKED(struct _OSA_HDR3 {
 /*000*/ BYTE    id;             /* Packet Id                         */
 /*001*/ BYTE    flags;          /* Flags                             */
+/*002*/ HWORD   in_cksum;       /* Inbound checksum (TSO: sequence#) */
+/*004*/ FWORD   token;          /* Token  ????      (TSO: reserved)  */
+/*008*/ HWORD   length;         /* Packet size (not including HDR)   */
+/*00A*/ BYTE    vlan_prio;      /* (not used)                        */
+/*00B*/ BYTE    ext_flags;      /* Extended Buffer flags             */
+/*00C*/ HWORD   vlan_id;        /* VLAN ID (if HDR3_EXFLAG_VLANID)   */
+/*00E*/ HWORD   frame_offset;   /* Frame offset (TSO only?)          */
+/*010*/ BYTE    dest_addr[16];  /* Destination address: IPv4[12-15]
+                                   HDR3_EXFLAG_VLANTAG: VTag[12-13]  */
+/*020*/ });                     /* Total length: 32 bytes            */
 
 #define HDR3_FLAGS_IPV6       0x80  /* 1=IPv6, 0=IPv4                */
 #define HDR3_FLAGS_PASSTHRU   0x10  /* Pass through packet (IPv6)    */
@@ -347,13 +382,6 @@ struct OSA_HDR3 {
 #define HDR3_FLAGS_UNICAST    0x06  /* Unicast                       */
 #define HDR3_FLAGS_ANYCAST    0x07  /* Anycast                       */
 #define HDR3_FLAGS_UNUSED     0x68  /* Unused bits; must be zero     */
-
-/*002*/ HWORD   in_cksum;       /* Inbound checksum (TSO: sequence#) */
-/*004*/ FWORD   token;          /* Token  ????      (TSO: reserved)  */
-/*008*/ HWORD   length;         /* Packet size (not including HDR)   */
-/*00A*/ BYTE    vlan_prio;      /* (not used)                        */
-/*00B*/ BYTE    ext_flags;      /* Extended Buffer flags             */
-
 #define HDR3_EXFLAG_UNUSED    0x80  /* Unused; must be zero          */
 #define HDR3_EXFLAG_UDP       0x40  /* 1=UDP packet; 0=TCP           */
 #define HDR3_EXFLAG_TPCKSUM   0x20  /* Trnspt cksum; 1=chked, 0=not  */
@@ -362,19 +390,21 @@ struct OSA_HDR3 {
 #define HDR3_EXFLAG_VLANTAG   0x04  /* VLAN Tag in dest_addr 12-13   */
 #define HDR3_EXFLAG_TOKENID   0x02  /* Token Id present              */
 #define HDR3_EXFLAG_VLANID    0x01  /* vlan_id field present         */
-
-/*00C*/ HWORD   vlan_id;        /* VLAN ID (if HDR3_EXFLAG_VLANID)   */
-/*00E*/ HWORD   frame_offset;   /* Frame offset (TSO only?)          */
-/*010*/ BYTE    dest_addr[16];  /* Destination address: IPv4[12-15]
-                                   HDR3_EXFLAG_VLANTAG: VTag[12-13]  */
-/*020*/ } ATTRIBUTE_PACKED;     /* Total length: 32 bytes            */
-
-typedef struct OSA_HDR3 OSA_HDR3;
+typedef struct _OSA_HDR3 OSA_HDR3;
 
 
-#if defined(_MSVC_)
- #pragma pack(pop)
-#endif
+/*-------------------------------------------------------------------*/
+/* OSA Pipe Message                                                  */
+/*-------------------------------------------------------------------*/
+struct OSA_PIME {                       /* OSA Pipe Message          */
+    BYTE      length;                   /* Length of message         */
+    BYTE      signal;                   /* Signal                    */
+    union     {                         /* Message data              */
+        U32       qmask;                /* Queue Mask                */
+    }         data;                     /*                           */
+};                                      /*                           */
+
+typedef struct OSA_PIME OSA_PIME;
 
 
 #if !defined( OPTION_W32_CTCI )

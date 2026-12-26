@@ -50,6 +50,9 @@
                                         // ALWAYS at start SIE mode
 #define OPTION_NOASYNC_SF_CMDS          // Bypass bug in cache logic
                                         // (see GitHub Issue #618!)
+#define OPTION_USE_X75_NONE_BLOCKING_SEND   // Never block the CPU
+                                        // thread in X'75' SEND
+                                        // (see GitHub Issue #863!)
 
 /*-------------------------------------------------------------------*/
 /*              Normal default OPTIONs and FEATUREs                  */
@@ -71,6 +74,9 @@
 #define MIN_TOD_UPDATE_USECS         50 /* Min TOD updt freq (usecs) */
 #define DEF_TOD_UPDATE_USECS         50 /* Def TOD updt freq (usecs) */
 #define MAX_TOD_UPDATE_USECS     999999 /* Max TOD updt freq (usecs) */
+
+#define DEF_SYNC_SPINS              500 /* Default SYNCSPIN value    */
+#define MAX_SYNC_SPINS           100000 /* Max SYNCSPIN value        */
 
 #define MAX_DEVICE_THREAD_IDLE_SECS 300 /* 5 Minute thread timeout   */
 //efine OPTION_LONG_HOSTINFO            /* Detailed host & logo info */
@@ -293,6 +299,7 @@
 #undef  FEATURE_197_PROC_ACT_EXT_1_FACILITY
 #undef  FEATURE_198_VECTOR_ENH_FACILITY_3
 #undef  FEATURE_199_VECT_PACKDEC_ENH_FACILITY_3
+#undef  FEATURE_201_CONCURRENT_FUNCTIONS_FACILITY
 
 /*-------------------------------------------------------------------*/
 /*      FEATUREs that DON'T have any facility bits defined           */

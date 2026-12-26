@@ -188,12 +188,15 @@
                                 \
   "Format:\n"                                                                   \
   "\n"                                                                          \
-  "     \"b addr-addr   [asid]\"\n"                                             \
-  "     \"b addr:addr   [asid]\"\n"                                             \
-  "     \"b addr.length [asid]\"\n"                                             \
+  "     \"b addr-addr   [asid [P|S|H]]\"\n"                                     \
+  "     \"b addr:addr   [asid [P|S|H]]\"\n"                                     \
+  "     \"b addr.length [asid [P|S|H]]\"\n"                                     \
   "\n"                                                                          \
   "Sets the instruction address or address range where you wish to halt\n"      \
-  "execution.  This command is synonymous with the \"s+\" command.\n"
+  "execution.  This command is synonymous with the \"s+\" command. If\n"        \
+  "the asid parameter is specified, an optional Primary, Secondary or Home\n"   \
+  "Address Space designation may also be specified. If not specified the\n"     \
+  "default is P.\n"
 
 #define bear_cmd_desc           "Display or set BEAR register"
 #define bear_cmd_help           \
@@ -601,7 +604,7 @@
   "'facility' is the SHORT facility name to be enabled, disabled or queried.\n"  \
   "The facility may also be specified by explicit bit number or via 'BITnnn'.\n" \
   "ALL is a synonym for SHORT. RAW displays the hex string. ENABLED displays\n"  \
-  "only facilities which are enabled. DISABLED shows only disabled failities.\n" \
+  "only facilities which are enabled. DISABLED shows only disabled facilities.\n" \
   "LONG sorts the display by Long Description. SHORT is the default.\n"
 
 #define fcb_cmd_desc            "Display a printer's current FCB"
@@ -691,7 +694,48 @@
 #define xxxprio_cmd_desc        "(deprecated)"
 #define xxxprio_cmd_help        \
                                 \
-  "This command is no longer supported and and will be removed in the future.\n"
+  "This command is no longer supported and will be removed in the future.\n"
+
+#define hmcwdt_cmd_desc            "Set/Display HMC Watchdog Timer parameters"
+#define hmcwdt_cmd_help       \
+                           \
+  "Format: hmcwdt [cmds \"...\"] | [cmdsep x] | [disable | off] | [enable | on] | [status]\n"    \
+  "\n" \
+  "  cmds \"...\":     Specify the Hercules configuration commands to be executed     \n"     \
+  "                  if the watchdog timer expires.\n"                                        \
+  "\n" \
+  "                  If spaces are included in the commands, double quotes are required.\n"   \
+  "                  The maximum size of the command line is 240 characters.\n"               \
+  "\n" \
+  "                  Multiple commands can be specified if a command line separator is\n"     \
+  "                  defined using the 'hmcwdt cmdsep' command.\n"                               \
+  "\n" \
+  "                  The default is null; no commands are defined. Therefore, two hmcwdt\n"      \
+  "                  configuration statements are required to enable the watchdog timer:\n"   \
+  "\n" \
+  "                  hmcwdt cmd \"...\" \n"                                                      \
+  "                  hmcwdt enable\n"                                                            \
+ "\n" \
+  "                  One additional command, 'pause xx', can be included for delay between\n" \
+  "                  commands. The pause value is seconds to delay. \n"                       \
+  "\n" \
+  "  cmdsep x:       Specify the separator between commands defined by 'hmcwdt cmds'.\n"         \
+  "  cmdsep off:     Reset the separator to none.\n"                                          \
+  "\n" \
+  "  disable | off:  The watchdog timer will be disabled if the current timer state is\n"     \
+  "                  'enabled - inactive'.\n"                                                 \
+  "\n" \
+  "  enable | on:    The watchdog timer will be enabled if the current timer state is\n"      \
+  "                  'disabled' AND watchdog commands have been defined.\n"                   \
+  "\n" \
+  "  status:         Display the current Watchdog Timer status. This is the default action.\n"\
+  "\n" \
+  "  $expire:        If the watchdog timer state is 'enabled-active', temporarily set \n"     \
+  "                  the timer to expired! Use to test 'cmds \"...\"' commands. \n"           \
+  "                  BE careful, use comments to start!\n"                                    \
+  "\n" \
+  "See README.HMCWDT.md for more information on the Hardware Management Console \n"           \
+  "Watchdog Timer.\n"
 
 #define hst_cmd_desc            "History of commands"
 #define hst_cmd_help            \
@@ -809,7 +853,7 @@
   "Specifies the default eight-character IPL 'LOADPARM' parameter used by\n"    \
   "some operating systems to select certain initialization options. The\n"      \
   "value specified here can be overridden by specifying a different value\n"   \
-  "on the the IPL command itself. The LOADPARM command simply defines the\n"    \
+  "on the IPL command itself. The LOADPARM command simply defines the\n"       \
   "default value that is used if not overridden on the IPL command itself.\n"
 
 #define loadtext_cmd_desc       "Load a text deck file"
@@ -839,12 +883,12 @@
 #define logopt_cmd_help         \
                                 \
   "Format: \"LOGOPT [DATESTAMP | NODATESTAMP] [TIMESTAMP | NOTIMESTAMP]\".\n\n" \
-  "Sets logfile options. \"TIMESTAMP\" inserts a time stamp in front of\n"     \
-  "each log message. \"NOTIMESTAMP\" logs messages without time stamps.\n"      \
-  "Similarly, \"DATESTAMP\" and \"NODATESTAMP\" prefixes logfile messages\n"    \
-  "with or without the current date. Entering the command with no arguments\n"  \
-  "displays current logging options. The current resolution of the stamp\n"     \
-  "is one second.\n"
+  "Sets logfile options. \"TIMESTAMP\" (the default) inserts a time stamp\n"    \
+  "in front of each log message. \"NOTIMESTAMP\" logs messages without time\n"  \
+  "stamps. Similarly, \"DATESTAMP\" and \"NODATESTAMP\" prefixes logfile\n"     \
+  "messages with or without the current date. Entering the command with no\n"   \
+  "arguments displays current logging options. The current resolution of the\n" \
+  "stamp is one second.\n"
 
 #define lparname_cmd_desc       "Set LPAR name"
 #define lparname_cmd_help       \
@@ -882,7 +926,7 @@
   "        mmmm    - define main storage size mmmm Megabytes\n"                 \
   "\n"                                                                          \
   "        nnnS    - define main storage size nnn S where S is the\n"           \
-  "                  multipler:\n"                                              \
+  "                  multiplier:\n"                                             \
   "                  B = no multiplier\n"                                       \
   "                  K = 2**10 (kilo/kibi)\n"                                   \
   "                  M = 2**20 (mega/mebi)\n"                                   \
@@ -909,15 +953,71 @@
   "The interval 'midnight' sets the interval to 1440 and aligns the\n"          \
   "start of the current interval to midnight.\n"                                \
   "Entering \"maxrates\" by itself displays the current highest\n"              \
-  "rates observed during the defined intervals.\n"
+  "rates observed during the defined intervals.\n"                              \
+  "\n"                                                                          \
+  "Note: \"mips\" command rates are calculated on total instruction/SIO\n"      \
+  "      counts observed for a 'host' second compared to \"maxrates\"\n"        \
+  "      which uses an ETOD second to calculate the MIPS rate.\n"               \
 
 #define message_cmd_desc        "Display message on console a la VM"
 #define message_cmd_help        \
                                 \
   "Format: \"message * text\". The 'text' field is variable in size.\n"         \
   "A 'VM' message similar to: \"13:02:41 * MSG FROM HERCULES: hello\" is\n"     \
-  "diplayed on the console panel as a result of the panel command\n"            \
+  "displayed on the console panel as a result of the panel command\n"           \
   "'message * hello'.  (See also the \"msgnoh\" command)\n"
+
+#define mips_cmd_desc           "Display current, average, peak MIPS / SIOs"
+#define mips_cmd_help           \
+                                \
+  "Format:\n"                                                                   \
+  "\n"                                                                          \
+  "     mips [enable | on]   | [disable | off]  | [reset] |\n"                  \
+  "          [average [nn] ] | [interval [nn] ] |\n"                            \
+  "          [panel [ [enable | on] | [disable | off] ]\n"                      \
+  "\n"                                                                          \
+  "where:\n"                                                                    \
+  "\n"                                                                          \
+  "<null>     will display the current MIPS / SIOs rates, current average\n"    \
+  "           MIPS / SIOs rate over the last nn seconds, the peak MIPS / SIOs\n"\
+  "           rate and the peak average rates.\n"                               \
+  "\n"                                                                          \
+  "enable | on    will start instruction and SIO count history collection.\n"   \
+  "\n"                                                                          \
+  "disable | off  will stop instruction and SIO count history collection.\n"    \
+  "               The default is off.\n"                                        \
+  "\n"                                                                          \
+  "reset      will reset the peak and peak average MIPS and SIOs rates.\n"      \
+  "\n"                                                                          \
+  "average    will display the \"average over\" time period in seconds.\n"      \
+  "\n"                                                                          \
+  "average nn will change the \"average over\" time period to nn seconds.\n"    \
+  "           The default is 15 seconds. The maximum is 900 seconds.\n"         \
+  "           The peak averge MIPS / SIOs rates will be reset.\n"               \
+  "\n"                                                                          \
+  "interval   will display the \"interval\" time period in microseconds used\n" \
+  "           to check whether instruction and SIO counts should be\n"          \
+  "           collected. The default is 500 microseconds.\n"                    \
+  "\n"                                                                          \
+  "interval nn   will change the \"interval\" time period to nn microseconds.\n"\
+  "           The minimum is 25 microseconds and the maximum is 250000\n"       \
+  "           microseconds (0.25 seconds).\n"                                   \
+  "\n"                                                                          \
+  "panel      will display the \"panel\" status: enabled or disabled.\n"        \
+  "\n"                                                                          \
+  "panel enable\n"                                                              \
+  "panel on   will change the panel to display the current MIPS and SIO\n"      \
+  "           rates calculated using instruction and SIO count history.\n"      \
+  "\n"                                                                          \
+  "panel disable\n"                                                             \
+  "panel off  will change the panel to display the standard MIPS and SIO\n"     \
+  "           rates calculated by the timer thread. The default is disabled.\n" \
+  "\n"                                                                          \
+  "Note: MIPS rate is calculated on total instruction / SIO counts observed\n"  \
+  "      over a 'host' second. A 900 second history is maintained to \n"        \
+  "      calculate average MIPS rates. This MIPS rate is different from the\n"  \
+  "      MIPS reported by \"maxrates\" command which uses the emulated ETOD\n"  \
+  "      clock to calculate the MIPS rate.\n"
 
 #define model_cmd_desc          "Set/Query STSI model code"
 #define model_cmd_help          \
@@ -962,6 +1062,30 @@
   "Where <path> specifies the relative or absolute path of the directory\n"     \
   "where dynamic modules should be loaded from. Only one directory may be\n"    \
   "specified. Enclose the path within double quotes if it contains blanks.\n"
+
+#define loadtape_cmd_desc       "Alias for mount"
+#define unload_cmd_desc         "Alias for unmount"
+#define dismount_cmd_desc       "Alias for unmount"
+
+#define mount_cmd_desc          "mount tape onto a tape drive"
+#define mount_cmd_help          \
+                                \
+  "Format:      \"mount <tape> [ON|ONTO] <drive>\"\n"                           \
+  "\n"                                                                          \
+  "Mounts tape file \"<tape>\" onto tape drive device \"<drive>\". This\n"      \
+  "command is simply an alternative format of the \"devinit\" command that\n"   \
+  "is normally used to mount tapes onto tape drives. All it does is issue\n"    \
+  "an appropriate devinit command for you.\n"
+
+#define unmount_cmd_desc        "unloads a tape from a tape drive"
+#define unmount_cmd_help        \
+                                \
+  "Format:      \"unmount <drive>\"\n"                                          \
+  "\n"                                                                          \
+  "Unmounts (rewinds and unloads) the currently mounted tape file (if one is\n" \
+  "mounted) from the specified tape drive. This command is an alternative\n"    \
+  "format of the \"devinit\" command that is normally used to dismount tapes\n" \
+  "from tape drives. It just issues an appropriate devinit command for you.\n"
 
 #define mtapeinit_cmd_desc      "Control tape initialization"
 #define mtapeinit_cmd_help      \
@@ -1228,7 +1352,7 @@
   "registered with the device identified by <devnum> or for all QETH (OSA)\n"   \
   "device groups if <devnum> is not specified or specified as 'ALL'.  The\n"    \
   "optional 'mask' value may be specified more than once. Mask values are\n"    \
-  "'Ccw', 'DAta', 'DRopped', 'Expand', 'Interupts', 'Packet', 'Queues',\n"      \
+  "'Ccw', 'DAta', 'DRopped', 'Expand', 'Interrupts', 'Packet', 'Queues',\n"     \
   "'SBale', 'SIga', 'Updown' or 0xhhhhhhhh hexadecimal value.\n"
 
 #define qpfkeys_cmd_desc        "Display the current PF Key settings"
@@ -1419,7 +1543,7 @@
 #define savecore_cmd_help       \
                                 \
   "Format: \"savecore filename [{start|*}] [{end|*}]\" where 'start' and\n"     \
-  "'end' define the starting and ending addresss of the range of real\n"        \
+  "'end' define the starting and ending address of the range of real\n"         \
   "storage to be saved to file 'filename'. An '*' for either the start\n"       \
   "address or end address (the default) means: \"the first/last byte of\n"      \
   "the first/last modified page as determined by the storage-key\n"             \
@@ -1435,7 +1559,7 @@
   "disables SCLP disk I/O. If no operand is specified, sclproot displays\n"     \
   "the current setting.\n"
 
-#define scpecho_cmd_desc        "Set/Display option to echo to console and history of scp replys"
+#define scpecho_cmd_desc        "Set/Display option to echo to console and history of scp replies"
 #define scpecho_cmd_help        \
                                 \
   "Format: \"scpecho [ on | off ]\"\n"                                          \
@@ -1590,7 +1714,7 @@
   "via the DIAG 8 interface.\n"                                                 \
   "\n"                                                                          \
   "If the optional NODIAG8 option is specified, then only the programmatic\n"   \
-  "execution of commands via the the Diagnose 8 interface are disabled, but\n"  \
+  "execution of commands via the Diagnose 8 interface are disabled, but\n"      \
   "shell and Rexx commands entered directly via the Hercules command line\n"    \
   "still work.\n"                                                               \
   "\n"                                                                          \
@@ -1689,6 +1813,22 @@
 
 #define sysgport_cmd_desc       "Define SYSG console port"
 
+#define wscnslport_cmd_desc     "Define WebSocket console port"
+#define wscnslport_cmd_help                                                     \
+                                                                                \
+  "Format:    \"wscnslport [port|host:port|NO]\"\n"                             \
+  "\n"                                                                          \
+  "Defines the listening port (and optionally the binding host) for the\n"      \
+  "WebSocket variant of the console. WebSocket console connections carry\n"     \
+  "exactly the same byte stream as the regular telnet console (CNSLPORT),\n"    \
+  "wrapped in RFC 6455 binary frames (websockify-style). The standard\n"        \
+  "telnet listener on CNSLPORT remains active and unaffected.\n"                \
+  "\n"                                                                          \
+  "Specify \"NO\" to disable the WebSocket listener. With no arguments,\n"      \
+  "displays the currently configured value. The port must differ from\n"        \
+  "CNSLPORT and (if set) SYSGPORT.\n"
+
+
 #define tf_cmd_desc             "Define trace-to-file parameters"
 #define tf_cmd_help             \
                                 \
@@ -1743,13 +1883,28 @@
 #define tquest_cmd_desc         "Query instruction tracing"
 #define tquest_cmd_help         \
                                 \
-  "Format: \"t?\" displays whether instruction tracing is ON or OFF\n"          \
-  "and the address range if any.\n"
+  "Format: \"t?\" displays whether instruction and/or CCW tracing\n"            \
+  "is ON or OFF and the address range and/or device number, if any.\n"
 
 #define tckd_cmd_desc           "Turn Search Key tracing ON/OFF for device"
 #define tcpu_cmd_desc           "Turn instruction tracing ON/OFF for CPU(s)"
 #define odev_cmd_desc           "Turn ORB tracing ON/OFF for device"
+
+
+
 #define tdev_cmd_desc           "Turn ORB and CCW tracing ON/OFF for device"
+#define tdev_cmd_help           \
+                                \
+  "Format:   \"t+devnum   [(hh[,hh]...)]\"\n"                                   \
+  "\n"                                                                          \
+  "where 'devnum' is the device address of the device whose CCWs are to be\n"   \
+  "traced, and 'hh' are the optional list of specific CCW opcodes that are\n"   \
+  "to be traced. If just the device number is specified, then all CCW opcodes\n"\
+  "will be traced. Otherwise if any optional 'hh' values are specified, then\n" \
+  "ONLY those specific CCW opcodes will be traced for that device. Note that\n" \
+  "if any 'hh' value(s) is/are specified, it/they must be enclosed within\n"    \
+  "parentheses and separated from the others, if any, with a single comma.\n"
+
 #define tplus_cmd_desc          "Turn instruction tracing ON for all CPUs"
 #define tplus_cmd_help          \
                                 \
@@ -1833,6 +1988,18 @@
   "is 0xC000FFFF to detect unexpected aborts.\n"
 
 #endif /* defined( _FEATURE_073_TRANSACT_EXEC_FACILITY ) */
+
+#define syncspin_cmd_desc       "Display or set how long CPUs spin to synchronize"
+#define syncspin_cmd_help       \
+                                \
+  "Format: \"syncspin [n]\" where n is from 0 to "QSTR( MAX_SYNC_SPINS )".\n"          \
+  "\n"                                                                          \
+  "Instructions such as IPTE, IDTE and SSKE must wait until every other\n"      \
+  "CPU has stopped accessing storage. n specifies how many times to check\n"    \
+  "for that before going to sleep, which takes much longer.\n"                  \
+  "\n"                                                                          \
+  "The default is "QSTR( DEF_SYNC_SPINS )". 0 means always sleep. Large values waste host CPU\n"     \
+  "time when there are more emulated CPUs than host CPUs.\n"
 
 #define timerint_cmd_desc       "Display or set timers update interval"
 #define timerint_cmd_help       \
@@ -2025,6 +2192,14 @@ COMMAND( "k",                       k_cmd,                  SYSCMDNOPER,        
 COMMAND( "loadcore",                loadcore_cmd,           SYSCMDNOPER,        loadcore_cmd_desc,      loadcore_cmd_help   )
 COMMAND( "loadtext",                loadtext_cmd,           SYSCMDNOPER,        loadtext_cmd_desc,      loadtext_cmd_help   )
 COMMAND( "maxcpu",                  maxcpu_cmd,             SYSCMDNOPER,        maxcpu_cmd_desc,        NULL                )
+
+COMMAND( "loadtape",                mount_cmd,              SYSCMDNOPER,        loadtape_cmd_desc,      NULL                )
+COMMAND( "unload",                  unmount_cmd,            SYSCMDNOPER,        unload_cmd_desc,        NULL                )
+COMMAND( "dismount",                unmount_cmd,            SYSCMDNOPER,        dismount_cmd_desc,      NULL                )
+
+COMMAND( "mount",                   mount_cmd,              SYSCMDNOPER,        mount_cmd_desc,         mount_cmd_help      )
+COMMAND( "unmount",                 unmount_cmd,            SYSCMDNOPER,        unmount_cmd_desc,       unmount_cmd_help    )
+
 CMDABBR( "mounted_tape_reinit",  9, mounted_tape_reinit_cmd,SYSCMDNOPER,        mtapeinit_cmd_desc,     mtapeinit_cmd_help  )
 COMMAND( "netdev",                  netdev_cmd,             SYSCMDNOPER,        netdev_cmd_desc,        netdev_cmd_help     )
 COMMAND( "numcpu",                  numcpu_cmd,             SYSCMDNOPER,        numcpu_cmd_desc,        NULL                )
@@ -2052,6 +2227,7 @@ COMMAND( "script",                  script_cmd,             SYSCMDNOPER,        
 COMMAND( "sh",                      sh_cmd,                 SYSCMDNOPER,        sh_cmd_desc,            sh_cmd_help         )
 COMMAND( "suspend",                 suspend_cmd,            SYSCMDNOPER,        suspend_cmd_desc,       NULL                )
 COMMAND( "symptom",                 traceopt_cmd,           SYSCMDNOPER,        symptom_cmd_desc,       NULL                )
+COMMAND( "syncspin",                syncspin_cmd,           SYSCMDNOPER,        syncspin_cmd_desc,      syncspin_cmd_help   )
 
 COMMAND( "tf",                      tf_cmd,                 SYSCMDNOPER,        tf_cmd_desc,            tf_cmd_help         )
 COMMAND( "t-",                      trace_cmd,              SYSCMDNOPER,        tminus_cmd_desc,        NULL                )
@@ -2087,6 +2263,7 @@ COMMAND( "cpuserial",               cpuserial_cmd,          SYSCFGNDIAG8,       
 COMMAND( "cpuverid",                cpuverid_cmd,           SYSCFGNDIAG8,       cpuverid_cmd_desc,      cpuverid_cmd_help   )
 COMMAND( "diag8cmd",                diag8_cmd,              SYSCFGNDIAG8,       diag8_cmd_desc,         diag8_cmd_help      )
 COMMAND( "engines",                 engines_cmd,            SYSCFGNDIAG8,       engines_cmd_desc,       NULL                )
+COMMAND( "hmcwdt",                  hmcwdt_cmd,             SYSCFGNDIAG8,       hmcwdt_cmd_desc,        hmcwdt_cmd_help     )
 COMMAND( "lparname",                lparname_cmd,           SYSCFGNDIAG8,       lparname_cmd_desc,      lparname_cmd_help   )
 COMMAND( "lparnum",                 lparnum_cmd,            SYSCFGNDIAG8,       lparnum_cmd_desc,       lparnum_cmd_help    )
 COMMAND( "mainsize",                mainsize_cmd,           SYSCFGNDIAG8,       mainsize_cmd_desc,      mainsize_cmd_help   )
@@ -2096,6 +2273,7 @@ COMMAND( "plant",                   stsi_plant_cmd,         SYSCFGNDIAG8,       
 COMMAND( "shcmdopt",                shcmdopt_cmd,           SYSCFGNDIAG8,       shcmdopt_cmd_desc,      shcmdopt_cmd_help   )
 COMMAND( "sysepoch",                sysepoch_cmd,           SYSCFGNDIAG8,       sysepoch_cmd_desc,      NULL                )
 COMMAND( "sysgport",                sysgport_cmd,           SYSCFGNDIAG8,       sysgport_cmd_desc,      NULL                )
+COMMAND( "wscnslport",              wscnslport_cmd,         SYSCFGNDIAG8,       wscnslport_cmd_desc,    wscnslport_cmd_help )
 COMMAND( "tzoffset",                tzoffset_cmd,           SYSCFGNDIAG8,       tzoffset_cmd_desc,      NULL                )
 COMMAND( "xpndsize",                xpndsize_cmd,           SYSCFGNDIAG8,       xpndsize_cmd_desc,      xpndsize_cmd_help   )
 COMMAND( "yroffset",                yroffset_cmd,           SYSCFGNDIAG8,       yroffset_cmd_desc,      NULL                )
@@ -2166,7 +2344,7 @@ COMMAND( "dumpdev",                 lddev_cmd,              SYSCMD,             
 
 COMMAND( "f{+/-}adr",               NULL,                   SYSCMDNOPER,        f_cmd_desc,             f_cmd_help          )
 COMMAND( "o{+/-}dev",               NULL,                   SYSCMDNOPER,        odev_cmd_desc,          NULL                )
-COMMAND( "t{+/-}dev",               NULL,                   SYSCMDNOPER,        tdev_cmd_desc,          NULL                )
+COMMAND( "t{+/-}dev",               NULL,                   SYSCMDNOPER,        tdev_cmd_desc,          tdev_cmd_help       )
 COMMAND( "t{+/-}CKD [devnum]",      NULL,                   SYSCMDNOPER,        tckd_cmd_desc,          NULL                )
 COMMAND( "t{+/-}CPU [cpunum]",      NULL,                   SYSCMDNOPER,        tcpu_cmd_desc,          NULL                )
 
@@ -2217,6 +2395,7 @@ COMMAND( "iodelay",                 iodelay_cmd,            SYSCMDNOPER,        
 #endif
 COMMAND( "pgmprdos",                pgmprdos_cmd,           SYSCFGNDIAG8,       pgmprdos_cmd_desc,      pgmprdos_cmd_help   )
 COMMAND( "maxrates",                maxrates_cmd,           SYSCMD,             maxrates_cmd_desc,      maxrates_cmd_help   )
+COMMAND( "mips",                    mips_cmd,               SYSCMD,             mips_cmd_desc,          mips_cmd_help       )
 #if defined( OPTION_SCSI_TAPE )
 COMMAND( "auto_scsi_mount",         scsimount_cmd,          SYSCMDNOPER,        autoscsi_cmd_desc,      autoscsi_cmd_help   )
 COMMAND( "scsimount",               scsimount_cmd,          SYSCMDNOPER,        scsimount_cmd_desc,     scsimount_cmd_help  )

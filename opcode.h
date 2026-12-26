@@ -539,6 +539,10 @@ do { \
     if( (_value) & 15 ) \
         (_regs)->program_interrupt( (_regs), PGM_SPECIFICATION_EXCEPTION)
 
+#define OW_CHECK(_value, _regs) \
+    if( (_value) & 31 ) \
+        (_regs)->program_interrupt( (_regs), PGM_SPECIFICATION_EXCEPTION)
+
     /* Program check if m is not 0, 1, or 4 to 7 */
 #define HFPM_CHECK(_m, _regs) \
     if (((_m) == 2) || ((_m) == 3) || ((_m) & 8)) \
@@ -2254,13 +2258,20 @@ do {                                                                  \
       }                                                                                 \
     } while (0)
 
+  /* PoP SA22-7832-12 page 5-98: a restricted instruction attempted in a     */
+  /* NONCONSTRAINED transaction aborts it with abort code 11 and condition   */
+  /* code 3, and no program interruption occurs. Only in the CONSTRAINED     */
+  /* mode may a transaction-constraint program interruption be recognized.  */
+  #define TXF_RESTRICTED_RETRY( _regs )                                                 \
+    ((_regs)->txf_contran ? ABORT_RETRY_PGMCHK : ABORT_RETRY_CC)
+
   #define TXF_INSTR_CHECK( _regs )                                                      \
     /* Restricted instruction in any transaction mode */                                \
     do {                                                                                \
       if ((_regs)->txf_tnd)                                                             \
       {                                                                                 \
         (_regs)->txf_why |= TXF_WHY_TRAN_INSTR;                                         \
-        ABORT_TRANS( (_regs), ABORT_RETRY_PGMCHK, TAC_INSTR );                          \
+        ABORT_TRANS( (_regs), TXF_RESTRICTED_RETRY( _regs ), TAC_INSTR );               \
       }                                                                                 \
     } while (0)
 
@@ -2276,7 +2287,7 @@ do {                                                                  \
       )                                                                                 \
       {                                                                                 \
         (_regs)->txf_why |= TXF_WHY_TRAN_FLOAT_INSTR;                                   \
-        ABORT_TRANS( (_regs), ABORT_RETRY_PGMCHK, TAC_INSTR );                          \
+        ABORT_TRANS( (_regs), TXF_RESTRICTED_RETRY( _regs ), TAC_INSTR );               \
       }                                                                                 \
     } while (0)
 
@@ -2289,7 +2300,7 @@ do {                                                                  \
       )                                                                                 \
       {                                                                                 \
         (_regs)->txf_why |= TXF_WHY_TRAN_ACCESS_INSTR;                                  \
-        ABORT_TRANS( (_regs), ABORT_RETRY_PGMCHK, TAC_INSTR );                          \
+        ABORT_TRANS( (_regs), TXF_RESTRICTED_RETRY( _regs ), TAC_INSTR );               \
       }                                                                                 \
     } while (0)
 
@@ -2303,11 +2314,11 @@ do {                                                                  \
       )                                                                                 \
       {                                                                                 \
         /* Since the instruction hasn't been decoded yet, regs->ip is still             \
-           pointing to the instruction so we use NEGATIVE "ABORT_RETRY_PGMCHK".         \
+           pointing to the instruction so we use a NEGATIVE retry code.                 \
            See the comments in the "abort_transaction" function in transact.c           \
         */                                                                              \
         (_regs)->txf_why |= TXF_WHY_TRAN_NONRELATIVE_BRANCH;                            \
-        ABORT_TRANS( (_regs), -ABORT_RETRY_PGMCHK, TAC_INSTR );                         \
+        ABORT_TRANS( (_regs), -TXF_RESTRICTED_RETRY( _regs ), TAC_INSTR );              \
       }                                                                                 \
     } while (0)
 
@@ -2321,11 +2332,11 @@ do {                                                                  \
       )                                                                                 \
       {                                                                                 \
         /* Since the instruction hasn't been decoded yet, regs->ip is still             \
-           pointing to the instruction so we use NEGATIVE "ABORT_RETRY_PGMCHK".         \
+           pointing to the instruction so we use a NEGATIVE retry code.                 \
            See the comments in the "abort_transaction" function in transact.c           \
         */                                                                              \
         (_regs)->txf_why |= TXF_WHY_TRAN_BRANCH_SET_MODE;                               \
-        ABORT_TRANS( (_regs), -ABORT_RETRY_PGMCHK, TAC_INSTR );                         \
+        ABORT_TRANS( (_regs), -TXF_RESTRICTED_RETRY( _regs ), TAC_INSTR );              \
       }                                                                                 \
     } while (0)
 
@@ -2338,7 +2349,7 @@ do {                                                                  \
       )                                                                                 \
       {                                                                                 \
         (_regs)->txf_why |= TXF_WHY_TRAN_SET_ADDRESSING_MODE;                           \
-        ABORT_TRANS( (_regs), ABORT_RETRY_PGMCHK, TAC_INSTR );                          \
+        ABORT_TRANS( (_regs), TXF_RESTRICTED_RETRY( _regs ), TAC_INSTR );               \
       }                                                                                 \
     } while (0)
 
@@ -2348,7 +2359,7 @@ do {                                                                  \
       if ((_regs)->txf_tnd)                                                             \
       {                                                                                 \
         (_regs)->txf_why |= TXF_WHY_TRAN_MISC_INSTR;                                    \
-        ABORT_TRANS( (_regs), ABORT_RETRY_PGMCHK, TAC_MISC );                           \
+        ABORT_TRANS( (_regs), TXF_RESTRICTED_RETRY( _regs ), TAC_MISC );                \
       }                                                                                 \
     } while (0)
 
@@ -2746,6 +2757,7 @@ int  ARCH_DEP( program_return_unstack ) (REGS *regs, RADR *lsedap, int *rc);
 
 /* Functions in module trace.c */
 CREG  ARCH_DEP( trace_br ) (int amode, VADR ia, REGS *regs);
+void  ARCH_DEP( trace_br_check ) (REGS *regs);
 
 #if defined( _FEATURE_ZSIE )
 U32  s390_trace_br (int amode, U32 ia, REGS *regs);
@@ -2810,6 +2822,85 @@ int ARCH_DEP( plo_cststgr ) (int r1, int r3, VADR effective_addr2, int b2,
                             VADR effective_addr4, int b4,  REGS *regs);
 int ARCH_DEP( plo_cststx ) (int r1, int r3, VADR effective_addr2, int b2,
                             VADR effective_addr4, int b4,  REGS *regs);
+
+#if defined( FEATURE_087_PLO_EXTENSION )
+int ARCH_DEP( plo_clo    ) (int r1, int r3, VADR effective_addr2, int b2,
+                                VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_cso    ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_dcso     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_cssto    ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_csdsto   ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_cststo   ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tcs      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tcsg     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tcsx     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tcso     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qcs      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qcsg     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qcsx     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qcso     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_lo       ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_dlx      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_dlo      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tl       ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tlg      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tlx      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tlo      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_ql       ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qlg      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qlx      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qlo      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_sto      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_dst      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_dstg     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_dstx     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_dsto     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tst      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tstg     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tstx     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_tsto     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qst      ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qstg     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qstx     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+int ARCH_DEP( plo_qsto     ) (int r1, int r3, VADR effective_addr2, int b2,
+                               VADR effective_addr4, int b4,  REGS *regs);
+#endif
 
 
 /*-------------------------------------------------------------------*/
@@ -2892,7 +2983,7 @@ DEF_INST( move_long_unicode );
 DEF_INST( compare_logical_long_unicode );
 #endif
 
-#if defined( FEATURE_017_MSA_FACILITY )
+#if defined( FEATURE_017_MSA_FACILITY ) && !defined( DYNINST_017_MSA_FACILITY )
 DEF_INST( cipher_message );
 DEF_INST( cipher_message_with_chaining );
 DEF_INST( compute_intermediate_message_digest );
@@ -3387,7 +3478,7 @@ DEF_INST( load_logical_and_zero_rightmost_byte );
 DEF_INST( load_and_zero_rightmost_byte );
 #endif
 
-#if defined( FEATURE_057_MSA_EXTENSION_FACILITY_5 )
+#if defined( FEATURE_057_MSA_EXTENSION_FACILITY_5 ) && !defined( DYNINST_057_MSA_EXTENSION_FACILITY_5 )
 DEF_INST( perform_random_number_operation );
 #endif
 
@@ -3453,11 +3544,11 @@ DEF_INST( transaction_begin );
 DEF_INST( store_hypervisor_information );
 #endif
 
-#if defined( FEATURE_076_MSA_EXTENSION_FACILITY_3 )
+#if defined( FEATURE_076_MSA_EXTENSION_FACILITY_3 ) && !defined( DYNINST_076_MSA_EXTENSION_FACILITY_3 )
 DEF_INST( perform_cryptographic_key_management_operation );
 #endif
 
-#if defined( FEATURE_077_MSA_EXTENSION_FACILITY_4 )
+#if defined( FEATURE_077_MSA_EXTENSION_FACILITY_4 ) && !defined( DYNINST_077_MSA_EXTENSION_FACILITY_4 )
 DEF_INST( perform_cryptographic_computation );
 DEF_INST( cipher_message_with_cipher_feedback );
 DEF_INST( cipher_message_with_output_feedback );
@@ -3472,20 +3563,20 @@ DEF_INST(convert_dfp_long_to_packed);
 #endif
 
 #if defined( FEATURE_084_MISC_INSTR_EXT_FACILITY_4 )
+DEF_INST( bit_deposit );
+DEF_INST( bit_extract );
 DEF_INST( count_leading_zeros );
 DEF_INST( count_trailing_zeros );
-DEF_INST( bit_extract );
-DEF_INST( bit_deposit );
-DEF_INST( load_indexed_address_shift_left_0 );
-DEF_INST( load_logical_indexed_address_shift_left_0 );
-DEF_INST( load_indexed_address_shift_left_1 );
-DEF_INST( load_logical_indexed_address_shift_left_1 );
-DEF_INST( load_indexed_address_shift_left_2 );
-DEF_INST( load_logical_indexed_address_shift_left_2 );
-DEF_INST( load_indexed_address_shift_left_3 );
-DEF_INST( load_logical_indexed_address_shift_left_3 );
-DEF_INST( load_indexed_address_shift_left_4 );
-DEF_INST( load_logical_indexed_address_shift_left_4 );
+DEF_INST( load_logical_indexed_address_shift_0 );
+DEF_INST( load_logical_indexed_address_shift_1 );
+DEF_INST( load_logical_indexed_address_shift_2 );
+DEF_INST( load_logical_indexed_address_shift_3 );
+DEF_INST( load_logical_indexed_address_shift_4 );
+DEF_INST( load_indexed_address_shift_0 );
+DEF_INST( load_indexed_address_shift_1 );
+DEF_INST( load_indexed_address_shift_2 );
+DEF_INST( load_indexed_address_shift_3 );
+DEF_INST( load_indexed_address_shift_4 );
 #endif
 
 #if defined( FEATURE_129_ZVECTOR_FACILITY )
@@ -3669,6 +3760,10 @@ DEF_INST(vector_fp_maximum);
 DEF_INST(vector_fp_minimum);
 #endif
 
+#if defined( FEATURE_144_TEST_PEND_EXTERNAL_FACILITY )
+DEF_INST( test_pending_external_interruption );
+#endif
+
 #if defined( FEATURE_145_INS_REF_BITS_MULT_FACILITY )
 DEF_INST( insert_reference_bits_multiple );
 #endif
@@ -3732,6 +3827,13 @@ DEF_INST( load_program_status_word_extended_y );
  DEF_INST( vector_convert_to_decimal_128 );
  DEF_INST( vector_convert_to_binary_128 );
  DEF_INST( vector_test_zoned );
+#endif
+
+#if defined( FEATURE_201_CONCURRENT_FUNCTIONS_FACILITY )
+ DEF_INST( compare_and_load );
+ DEF_INST( compare_and_load_long );
+ DEF_INST( compare_and_load_long_fullword );
+ DEF_INST( perform_functions_with_concurrent_results );
 #endif
 
 /*-------------------------------------------------------------------*/
@@ -4517,7 +4619,7 @@ DEF_INST( zero_and_add );
 /* so allows the instruction's decoder and execution logic to use    */
 /* pre-known constant values resulting in much shorter and simpler   */
 /* code, thus allowing the C compiler to more efficiently optimize   */
-/* the code even further, resulting in a much faster intruction.     */
+/* the code even further, resulting in a much faster instruction.    */
 /*-------------------------------------------------------------------*/
 
 #ifdef OPTION_OPTINST

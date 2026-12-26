@@ -9,20 +9,6 @@
 #define __CTC_PTP_H_
 
 /* ----------------------------------------------------------------- */
-/* Pack all structures to byte boundary...                           */
-/* ----------------------------------------------------------------- */
-
-#undef ATTRIBUTE_PACKED
-#if defined(_MSVC_)
- #pragma pack(push)
- #pragma pack(1)
- #define ATTRIBUTE_PACKED
-#else
- #define ATTRIBUTE_PACKED __attribute__((packed))
-#endif
-
-
-/* ----------------------------------------------------------------- */
 /* PTP group size and relative device numbers                        */
 /* ----------------------------------------------------------------- */
 #define PTP_GROUP_SIZE         2
@@ -205,14 +191,14 @@ struct  _PTPBLK
                                            // (i.e. the messages presented
                                            // to or accepted from the CTC
                                            // devices in network byte order
-                                           // Note: a maximun of 256 bytes
+                                           // Note: a maximum of 256 bytes
                                            // is displayed)
 #define DBGPTPEXPAND          0x00000004   // Data expanded
                                            // (i.e. the messages presented
                                            // to or accepted from the CTC
                                            // devices in network byte order
                                            // showing the MPC_TH etc.
-                                           // Note: a maximun of 64 bytes
+                                           // Note: a maximum of 64 bytes
                                            // of data is displayed)
 #define DBGPTPUPDOWN          0x00000010   // Connection up and down
 #define DBGPTPCCW             0x00000020   // CCWs executed
@@ -278,19 +264,14 @@ struct _PTPINT                             // PTP Unsolicited Interrupt
 /* PTP Message Buffer Header                                         */
 /* ----------------------------------------------------------------- */
 
-struct _PTPHDR                             // PTP Message Buffer Header
+PACKED(struct _PTPHDR                      // PTP Message Buffer Header
 {
     PPTPHDR   pNextPTPHDR;                 // Pointer to next PTPHDR
     int       iAreaLen;                    // Data area length
     int       iDataLen;                    // Data length
                                            // End of the PTPHDR (or, if you
                                            // prefer, the start of the data).
-} ATTRIBUTE_PACKED;
+});
 #define SIZE_HDR  sizeof(PTPHDR)           // Size of PTPHDR
-
-
-#if defined(_MSVC_)
- #pragma pack(pop)
-#endif
 
 #endif // __CTC_PTP_H_

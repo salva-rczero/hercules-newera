@@ -200,8 +200,6 @@ DEF_INST(trap2)
 {
     E(inst, regs);
 
-    /* All control instructions are restricted in transaction mode */
-    TXF_INSTR_CHECK( regs );
     UNREFERENCED(inst);
 
     ARCH_DEP(trap_x) (0, regs, 0);
@@ -220,9 +218,6 @@ int     b2;                             /* Base of effective addr    */
 VADR    effective_addr2;                /* Effective address         */
 
     S(inst, regs, b2, effective_addr2);
-
-    /* All control instructions are restricted in transaction mode */
-    TXF_INSTR_CHECK( regs );
 
     ARCH_DEP(trap_x) (1, regs, effective_addr2);
 
@@ -1567,7 +1562,7 @@ ALIGN_16 U64 old[2] = { 0, 0 } ;        /* ALIGNED Quadword workarea */
     main2 = MADDRL(effective_addr2, 16, b2, regs, ACCTYPE_WRITE, regs->psw.pkey );
 
     /* Store R1 and R1+1 registers to second operand
-       Provide storage consistancy by means of obtaining
+       Provide storage consistency by means of obtaining
        the main storage access lock */
     OBTAIN_MAINLOCK( regs );
     {
@@ -1607,7 +1602,7 @@ ALIGN_16 U64 old[2] = { 0, 0 } ;        /* ALIGNED Quadword workarea */
     main2 = MADDRL(effective_addr2, 16, b2, regs, ACCTYPE_READ, regs->psw.pkey );
 
     /* Load R1 and R1+1 registers contents from second operand
-       Provide storage consistancy by means of obtaining
+       Provide storage consistency by means of obtaining
        the main storage access lock */
     OBTAIN_MAINLOCK( regs );
     {
@@ -4198,59 +4193,6 @@ int     r1, r2, r3;                     /* Values of R fields        */
 }
 #endif /* defined( FEATURE_061_MISC_INSTR_EXT_FACILITY_3 ) */
 
-#if defined( FEATURE_084_MISC_INSTR_EXT_FACILITY_4 )
-/*-------------------------------------------------------------------*/
-/* B968 CLZG  - Count leading Zeros                            [RRE] */
-/*-------------------------------------------------------------------*/
-DEF_INST( count_leading_zeros)
-{
-int     r1, r2;                         /* Values of R fields        */
-
-    RRE(inst, regs, r1, r2);
-
-    regs->GR_G(r1) = _lzcnt_u64(regs->GR_G(r2));
-}
-/*-------------------------------------------------------------------*/
-/* B969 CTZG  - Count trailing Zeros                           [RRE] */
-/*-------------------------------------------------------------------*/
-DEF_INST( count_trailing_zeros)
-{
-int     r1, r2;                         /* Values of R fields        */
-
-    RRE(inst, regs, r1, r2);
-    regs->GR_G(r1) = _tzcnt_u64(regs->GR_G(r2));
-    
-}
-
-/*-------------------------------------------------------------------*/
-/* B96C BEXTG  - Bit Extract                                 [RRF-a] */
-/*-------------------------------------------------------------------*/
-DEF_INST(bit_extract)
-{
-int     r1, r2, r3;                     /* Values of R fields        */
-U64     mask;
-
-    RRR(inst, regs, r1, r2, r3);
-
-    mask = regs->GR_G(r3);
-    regs->GR_G(r1) = mask ? _pext_u64(regs->GR_G(r2), mask) << (64 - _mm_popcnt_u64(mask)) : 0;
-
-}
-
-/*-------------------------------------------------------------------*/
-/* B96D BDEPG  - Bit Deposit                                 [RRF-a] */
-/*-------------------------------------------------------------------*/
-DEF_INST( bit_deposit)
-{
-int     r1, r2, r3;                     /* Values of R fields        */
-
-    RRR( inst, regs, r1, r2, r3 );
-
-    regs->GR_G(r1) = (regs->GR_G(r3) == 0) ? 0 : _pdep_u64(regs->GR_G(r2), regs->GR_G(r3));
-
-}
-
-#endif /* defined( FEATURE_084_MISC_INSTR_EXT_FACILITY_4 ) */
 
 #if defined( FEATURE_NEW_ZARCH_ONLY_INSTRUCTIONS )
 /*-------------------------------------------------------------------*/
@@ -5784,7 +5726,7 @@ int     fc, rc = 0;                     /* Function / Reason Code    */
     case 2:                     /* Check topology-change status */
         if(SIE_MODE(regs))
         {
-            /* Not chnaged (cannot be changed) */
+            /* Not changed (cannot be changed) */
             regs->psw.cc=0;
         }
         else
@@ -7454,287 +7396,6 @@ U32     n;                              /* 32-bit operand values     */
 } /* end DEF_INST(compare_y) */
 #endif /* defined( FEATURE_018_LONG_DISPL_INST_FACILITY ) */
 
-#if defined( FEATURE_084_MISC_INSTR_EXT_FACILITY_4 )
-/*-------------------------------------------------------------------*/
-/* E360  LXAB   - Load indexed address (shift left 0)        [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_indexed_address_shift_left_0)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((S64)disp2) << 0;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E361  LLXAB - Load logical indexed address (shift left 0) [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_logical_indexed_address_shift_left_0)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((U32)disp2) << 0;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E362  LXAH   - Load indexed address (shift left 1)        [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_indexed_address_shift_left_1)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((S64)disp2) << 1;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E363  LLXAH - Load logical indexed address (shift left 1) [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_logical_indexed_address_shift_left_1)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((U32)disp2) << 1;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E364  LXAF   - Load indexed address (shift left 2)        [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_indexed_address_shift_left_2)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((S64)disp2) << 2;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E365  LLXAF - Load logical indexed address (shift left 2) [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_logical_indexed_address_shift_left_2)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((U32)disp2) << 2;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E366  LXAG   - Load indexed address (shift left 3)        [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_indexed_address_shift_left_3)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((S64)disp2) << 3;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E367  LLXAG - Load logical indexed address (shift left 3) [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_logical_indexed_address_shift_left_3)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((U32)disp2) << 3;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E368  LXAQ   - Load indexed address (shift left 4)        [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_indexed_address_shift_left_4)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((S64)disp2) << 4;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-
-/*-------------------------------------------------------------------*/
-/* E369  LLXAQ - Load logical indexed address (shift left 4) [RXY-c] */
-/*-------------------------------------------------------------------*/
-DEF_INST(load_logical_indexed_address_shift_left_4)
-{
-int     r1;                             /* Value of R field          */
-int     x2;                             /* Index register            */
-int     b2;                             /* Base of effective addr    */
-S32     disp2;                          /* Displacement              */
-VADR    effective_addr2;                /* Effective address         */
-
-
-    RXY_C( inst, regs, r1, x2, b2, disp2)
-
-    if (x2)
-        disp2 += regs->GR_L(x2);
-    
-    effective_addr2 = ((U32)disp2) << 4;
-
-    if (b2)
-        effective_addr2 += regs->GR_G(b2);
-    
-    effective_addr2 &= ADDRESS_MAXWRAP(regs);
-
-    SET_GR_A(r1, regs, effective_addr2);
-
-}
-#endif /* defined( FEATURE_084_MISC_INSTR_EXT_FACILITY_4 ) */
 
 #if defined( FEATURE_018_LONG_DISPL_INST_FACILITY )
 /*-------------------------------------------------------------------*/

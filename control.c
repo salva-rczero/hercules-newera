@@ -2563,7 +2563,7 @@ CREG    pte;                            /* Page Table Entry          */
         }
         else
         {
-            /* Unlock reguest */
+            /* Unlock request */
             if (pte & PAGETAB_PGLOCK)
             {
                 pte &= ~((U64)PAGETAB_PGLOCK);
@@ -3314,7 +3314,7 @@ CREG    savecr12 = 0;                   /* CR12 save                 */
     /* Program check if basic program call is attempting
        to switch into or out of 64-bit addressing mode */
     if ((ete[4] & ETE4_T) == 0
-        && ((ete[4] & ETE4_G) ? 1 : 0) != regs->psw.amode64)
+        && ((ete[4] & ETE4_G) ? 1u : 0u) != regs->psw.amode64)
         ARCH_DEP( program_interrupt )( regs, PGM_SPECIAL_OPERATION_EXCEPTION );
 #endif
     /* Program check if resulting addressing mode is 24 and the
@@ -3476,7 +3476,7 @@ CREG    savecr12 = 0;                   /* CR12 save                 */
 #if defined( FEATURE_TRACING )
 #if defined( FEATURE_001_ZARCH_INSTALLED_FACILITY )
         /* Add a mode trace entry when switching in/out of 64 bit mode */
-        if ((regs->CR( 12 ) & CR12_MTRACE) && (regs->psw.amode64 != ((ete[4] & ETE4_G) ? 1 : 0)))
+        if ((regs->CR( 12 ) & CR12_MTRACE) && (regs->psw.amode64 != ((ete[4] & ETE4_G) ? 1u : 0u)))
         {
             /* since ASN trace might be made already, need to save
                current CR12 and use newcr12 for this second entry */
@@ -3739,6 +3739,10 @@ int     rc;                             /* return code from load_psw */
 
     /* Now INVALIDATE ALL TLB ENTRIES in our working copy.. */
     memset( &newregs.tlb.vaddr, 0, TLBN * sizeof(DW) );
+
+    /* Including the Address Space Designator checks */
+    memset( &newregs.tlb.asd, 0, TLBN * sizeof(DW) );
+    memset( &newregs.tlb.common, 0, TLBN * sizeof(BYTE) );
     newregs.tlbID = 1;
 
     /* Set the breaking event address register in the copy */
@@ -6186,7 +6190,7 @@ char    log_buf[128];                   /* Log buffer                */
                 break;
             }
 
-            /* Put the the target CPU into the stopping state */
+            /* Put the target CPU into the stopping state */
             tregs->cpustate = CPUSTATE_STOPPING;
             ON_IC_INTERRUPT( tregs );
 
@@ -6220,7 +6224,7 @@ char    log_buf[128];                   /* Log buffer                */
             /* Indicate store status is required when stopped */
             ON_IC_STORSTAT( tregs );
 
-            /* Put the the target CPU into the stopping state */
+            /* Put the target CPU into the stopping state */
             tregs->cpustate = CPUSTATE_STOPPING;
             ON_IC_INTERRUPT( tregs );
 
@@ -7828,6 +7832,34 @@ RADR    n;                              /* Real address              */
     PER_GRA_CHECK( regs, PER_GRA_MASK( 0 ));
 }
 #endif /* defined( FEATURE_TEST_BLOCK ) */
+
+
+#if defined( FEATURE_144_TEST_PEND_EXTERNAL_FACILITY )
+/*-------------------------------------------------------------------*/
+/* B9A1 TPEI  - Test Pending External Interruption             [RRE] */
+/*-------------------------------------------------------------------*/
+DEF_INST( test_pending_external_interruption )
+{
+int     r1, r2;                         /* Register numbers          */
+U64     pending;                        /* Tested subclasses pending */
+
+    RRE( inst, regs, r1, r2 );
+
+    TXF_INSTR_CHECK( regs );
+    PRIV_CHECK( regs );
+
+    SIE_INTERCEPT( regs );
+
+    /* GR bits 48-50 are the IC_MALFALT, IC_EMERSIG and IC_EXTCALL
+       bits; bit 30 (warning track) is never pending here. Pending
+       is tested regardless of CR0 and PSW bit 7.                    */
+    pending = regs->GR_G( r2 ) & regs->ints_state
+            & (BIT( IC_MALFALT ) | BIT( IC_EMERSIG ) | BIT( IC_EXTCALL ));
+
+    regs->GR_G( r1 ) = pending;
+    regs->psw.cc = pending ? 1 : 0;
+}
+#endif /* defined( FEATURE_144_TEST_PEND_EXTERNAL_FACILITY ) */
 
 
 /*-------------------------------------------------------------------*/

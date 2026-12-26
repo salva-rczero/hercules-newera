@@ -6,6 +6,7 @@ EXTRA_DIST =                    \
      3211.pdf                   \
      3211.rexx                  \
      3211.tst                   \
+     aeslong.tst                \
      agf.assemble               \
      agf.listing                \
      agf.tst                    \
@@ -163,6 +164,11 @@ EXTRA_DIST =                    \
      CDSG.PDF                   \
      CDSG.tst                   \
      cdsg.txt                   \
+     cff-01-CompareAndLoad.asm  \
+     cff-01-CompareAndLoad.core \
+     cff-01-CompareAndLoad.list \
+     cff-01-CompareAndLoad.pdf  \
+     cff-01-CompareAndLoad.tst  \
      cgdr.txt                   \
      cgdtr.txt                  \
      cger.txt                   \
@@ -255,6 +261,7 @@ EXTRA_DIST =                    \
      cxgbr.txt                  \
      cxgtr.txt                  \
      dc-float.asm               \
+     decimal.tst                \
      dfp-080-from-packed.asm    \
      dfp-080-from-packed.core   \
      dfp-080-from-packed.list   \
@@ -263,6 +270,7 @@ EXTRA_DIST =                    \
      dfp-080-to-packed.core     \
      dfp-080-to-packed.list     \
      dfp-080-to-packed.tst      \
+     dfp-quantize.tst           \
      diag24.txt                 \
      diag8.txt                  \
      digest.assemble            \
@@ -308,6 +316,7 @@ EXTRA_DIST =                    \
      GH615.tst                  \
      hetbsf-bzip2.het           \
      hetbsf.het                 \
+     halt-subchannel.tst        \
      hetbsf.tst                 \
      iedtr.txt                  \
      ifelse.tst                 \
@@ -317,6 +326,7 @@ EXTRA_DIST =                    \
      invpsw.assemble            \
      invpsw.listing             \
      invpsw.tst                 \
+     kdsa.tst                   \
      kimd-hw.tst                \
      kimd0.txt                  \
      kimd1.txt                  \
@@ -346,6 +356,7 @@ EXTRA_DIST =                    \
      km58.txt                   \
      km60.txt                   \
      km9.txt                    \
+     kma.tst                    \
      kmac-hw.tst                \
      kmac0.txt                  \
      kmac1.txt                  \
@@ -440,6 +451,21 @@ EXTRA_DIST =                    \
      mhi.core                   \
      mhi.list                   \
      mhi.tst                    \
+     mie4-01-BDXPG-BDEPG.asm    \
+     mie4-01-BDXPG-BDEPG.core   \
+     mie4-01-BDXPG-BDEPG.list   \
+     mie4-01-BDXPG-BDEPG.pdf    \
+     mie4-01-BDXPG-BDEPG.tst    \
+     mie4-02-CLZG-CTZG.asm      \
+     mie4-02-CLZG-CTZG.core     \
+     mie4-02-CLZG-CTZG.list     \
+     mie4-02-CLZG-CTZG.pdf      \
+     mie4-02-CLZG-CTZG.tst      \
+     mie4-03-IndexedAddress.asm \
+     mie4-03-IndexedAddress.core \
+     mie4-03-IndexedAddress.list \
+     mie4-03-IndexedAddress.pdf \
+     mie4-03-IndexedAddress.tst \
      mkcore.rexx                \
      mvcle.assemble             \
      mvcle.listing              \
@@ -461,6 +487,17 @@ EXTRA_DIST =                    \
      pfpo.list                  \
      PFPO.pdf                   \
      pfpo.tst                   \
+     plo-01-extension.asm       \
+     plo-01-extension.core      \
+     plo-01-extension.list      \
+     plo-01-extension.pdf       \
+     plo-01-extension.tst       \
+     plo-02-extension-armode.asm  \
+     plo-02-extension-armode.core \
+     plo-02-extension-armode.list \
+     plo-02-extension-armode.pdf  \
+     plo-02-extension-armode.tst  \
+     plo-03-faults.tst          \
      popcnt.txt                 \
      pr.subtst                  \
      pr.tst                     \
@@ -470,6 +507,7 @@ EXTRA_DIST =                    \
      privop.core                \
      privop.list                \
      privop.tst                 \
+     prno-drng.tst              \
      prno.asm                   \
      prno.core                  \
      prno.list                  \
@@ -495,6 +533,7 @@ EXTRA_DIST =                    \
      semipriv.core              \
      semipriv.list              \
      semipriv.tst               \
+     sha3.tst                   \
      ShiftLeft.asm              \
      ShiftLeft.core             \
      ShiftLeft.list             \
@@ -554,6 +593,7 @@ EXTRA_DIST =                    \
      str-001-clst.pdf           \
      str-001-mvst.pdf           \
      str-001-srst.pdf           \
+     synccpu.tst                \
      TRE-01-basic.asm           \
      TRE-01-basic.core          \
      TRE-01-basic.list          \
@@ -620,7 +660,9 @@ EXTRA_DIST =                    \
      text2tst.rexx              \
      thder.txt                  \
      timeout.tst                \
+     tpei.tst                   \
      trace.txt                  \
+     trap-01-basic.tst          \
      trte.txt                   \
      wild.assemble              \
      wild.listing               \
@@ -736,6 +778,21 @@ EXTRA_DIST =                    \
      zvector-e6-21-VCRNF.list               \
      zvector-e6-21-VCRNF.pdf                \
      zvector-e6-21-VCRNF.tst                \
+     zvector-e6-22-VTZ.asm                  \
+     zvector-e6-22-VTZ.core                 \
+     zvector-e6-22-VTZ.list                 \
+     zvector-e6-22-VTZ.pdf                  \
+     zvector-e6-22-VTZ.tst                  \
+     zvector-e6-23-VCVBQ.asm                \
+     zvector-e6-23-VCVBQ.core               \
+     zvector-e6-23-VCVBQ.list               \
+     zvector-e6-23-VCVBQ.pdf                \
+     zvector-e6-23-VCVBQ.tst                \
+     zvector-e6-24-VCVDQ.asm                \
+     zvector-e6-24-VCVDQ.core               \
+     zvector-e6-24-VCVDQ.list               \
+     zvector-e6-24-VCVDQ.pdf                \
+     zvector-e6-24-VCVDQ.tst                \
      zvector-e7-01-MinMaxAvg.asm            \
      zvector-e7-01-MinMaxAvg.core           \
      zvector-e7-01-MinMaxAvg.list           \
@@ -881,6 +938,26 @@ EXTRA_DIST =                    \
      zvector-e7-29-ShiftDoubleByBit.list    \
      zvector-e7-29-ShiftDoubleByBit.pdf     \
      zvector-e7-29-ShiftDoubleByBit.tst     \
+     zvector-e7-30-DivideRem.asm            \
+     zvector-e7-30-DivideRem.core           \
+     zvector-e7-30-DivideRem.list           \
+     zvector-e7-30-DivideRem.pdf            \
+     zvector-e7-30-DivideRem.tst            \
+     zvector-e7-31-VBLEND.asm               \
+     zvector-e7-31-VBLEND.core              \
+     zvector-e7-31-VBLEND.list              \
+     zvector-e7-31-VBLEND.pdf               \
+     zvector-e7-31-VBLEND.tst               \
+     zvector-e7-32-VGEM.asm                 \
+     zvector-e7-32-VGEM.core                \
+     zvector-e7-32-VGEM.list                \
+     zvector-e7-32-VGEM.pdf                 \
+     zvector-e7-32-VGEM.tst                 \
+     zvector-e7-33-VEVAL.asm                \
+     zvector-e7-33-VEVAL.core               \
+     zvector-e7-33-VEVAL.list               \
+     zvector-e7-33-VEVAL.pdf                \
+     zvector-e7-33-VEVAL.tst                \
      zvector-e7-99-performance.asm          \
      zvector-e7-99-performance.core         \
      zvector-e7-99-performance.list         \

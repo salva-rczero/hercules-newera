@@ -18,8 +18,7 @@
 #include "opcode.h"
 #include "herc_getopt.h"
 
-#define MAX_TRACE_LEN 128
-
+#define MAX_TRACE_LEN      128
 #define FROM_GUEST         '<'
 #define TO_GUEST           '>'
 #define NO_DIRECTION       ' '
@@ -417,7 +416,7 @@ int  LCS_Init( DEVBLK* pDEVBLK, int argc, char *argv[] )
         // For SNA, the LCS_Startup command seems to be not used.
         pLCSDev->iMaxFrameBufferSize = sizeof(pLCSDev->bFrameBuffer);
 
-        // Indicate that the DEVBLK(s) have been create sucessfully
+        // Indicate that the DEVBLK(s) have been create successfully
         pLCSDev->fDevCreated = 1;
 
         // Initialize locking and event mechanisms
@@ -813,7 +812,7 @@ void  LCS_ExecuteCCW( DEVBLK* pDEVBLK, BYTE  bCode,
         // -----------------------------------------------------------
         // SET BASIC MODE
         // -----------------------------------------------------------
-        // Also called Enable Compatability Mode (ECM) by SNA,
+        // Also called Enable Compatibility Mode (ECM) by SNA,
         // ECM is the last CCW issued after the XCA is inactivated.
         // -----------------------------------------------------------
 
@@ -838,7 +837,7 @@ void  LCS_ExecuteCCW( DEVBLK* pDEVBLK, BYTE  bCode,
         // -----------------------------------------------------------
         // SET EXTENDED MODE
         // -----------------------------------------------------------
-        // Also called Disable Compatability Mode (DCM) by SNA.
+        // Also called Disable Compatibility Mode (DCM) by SNA.
         // DCM is the first CCW issued after the XCA is activated.
         // -----------------------------------------------------------
 
@@ -992,9 +991,6 @@ void  LCS_EndChannelProgram( DEVBLK* pDEVBLK )
             if (!pLCSATTN) return;  /* FixMe! Produce a message? */
             pLCSATTN->pNext = NULL;
             pLCSATTN->pDevice = pLCSDEV;
-
-//          if (pLCSBLK->fDebug)                                                                         /* FixMe! Remove! */
-//            net_data_trace( pDEVBLK, (BYTE*)pLCSATTN, sizeof( LCSATTN ), NO_DIRECTION, 'D', "LCSATTN in", 0 );  /* FixMe! Remove! */
 
             /* Add LCSATTN block to start of chain */
             PTT_DEBUG( "GET  AttnLock", 000, pDEVBLK->devnum, 000 );
@@ -1645,7 +1641,7 @@ static void  LCS_Startup( PLCSDEV pLCSDEV, PLCSCMDHDR pCmdFrame, int iCmdLen )
 static void  LCS_Shutdown( PLCSDEV pLCSDEV, PLCSCMDHDR pCmdFrame, int iCmdLen )
 {
 //    char        Reply[128];
-    LCSSTDFRM   Reply;
+    LCSSTDFRM   Reply = { 0 };
     int         iReplyLen = sizeof(Reply);  /* Used and changed by INIT_REPLY_FRAME */
     PLCSSTDFRM  pLCSSTDFRM = (PLCSSTDFRM)&Reply;
 
@@ -1814,7 +1810,7 @@ static void  LCS_StartLan( PLCSDEV pLCSDEV, PLCSCMDHDR pCmdFrame, int iCmdLen )
 
 static void  LCS_StopLan( PLCSDEV pLCSDEV, PLCSCMDHDR pCmdFrame, int iCmdLen )
 {
-    LCSSTDFRM   Reply;
+    LCSSTDFRM   Reply = { 0 };
     int         iReplyLen = sizeof(Reply);  /* Used and changed by INIT_REPLY_FRAME */
     PLCSSTDFRM  pLCSSTDFRM = (PLCSSTDFRM)&Reply;
     PLCSPORT    pLCSPORT;
@@ -2113,7 +2109,7 @@ static  void  LCS_DelMulticast( PLCSDEV pLCSDEV, PLCSCMDHDR pCmdFrame, int iCmdL
 
 static void  LCS_DefaultCmdProc( PLCSDEV pLCSDEV, PLCSCMDHDR pCmdFrame, int iCmdLen )
 {
-    LCSSTDFRM   Reply;
+    LCSSTDFRM   Reply = { 0 };
     int         iReplyLen = sizeof(Reply);  /* Used and changed by INIT_REPLY_FRAME */
     PLCSSTDFRM  pLCSSTDFRM = (PLCSSTDFRM)&Reply;
 
@@ -2815,7 +2811,7 @@ static void LCS_EnqueueEthFrame( PLCSPORT pLCSPORT, PLCSDEV pLCSDEV, BYTE* pData
 // Places the provided ethernet frame in the next available frame
 // slot in the adapter buffer.
 //
-//   pData       points the the Ethernet packet just received
+//   pData       points the Ethernet packet just received
 //   iSize       is the size of the Ethernet packet
 //
 // Returns:
@@ -3265,15 +3261,15 @@ int  ParseArgs( DEVBLK* pDEVBLK, PLCSBLK pLCSBLK,
     struct in_addr  addr;               // Work area for addresses
     MAC             mac;
     int             i;
-    int             iDiscTrace;
-    int             iTraceLen;
 #if defined(OPTION_W32_CTCI)
     int             iKernBuff;
     int             iIOBuff;
 #endif
     char            *argn[MAX_ARGS];
     char            **argv = argn;
+#if !defined(OPTION_W32_CTCI)
     int             saw_if = 0;        /* -x (or --if) specified */
+#endif
     int             saw_conf = 0;      /* Other configuration flags present */
     BYTE            bMode = LCSDEV_MODE_IP;      /* Default mode is IP */
 
@@ -3380,6 +3376,7 @@ int  ParseArgs( DEVBLK* pDEVBLK, PLCSBLK pLCSBLK,
                 return -1;
             }
 
+            if ( pLCSBLK->pszTUNDevice ) { free( pLCSBLK->pszTUNDevice ); }
             pLCSBLK->pszTUNDevice = strdup( optarg );
             break;
 
@@ -3419,38 +3416,21 @@ int  ParseArgs( DEVBLK* pDEVBLK, PLCSBLK pLCSBLK,
 
         case 'o':
 
+            if ( pLCSBLK->pszOATFilename ) { free( pLCSBLK->pszOATFilename ); }
             pLCSBLK->pszOATFilename = strdup( optarg );
             saw_conf = 1;
             break;
 
-        case 's':     // Size to be traced when discarding a frame. Default is 0.
+        case 's':     // (DEPRECATED!)
 
-            iDiscTrace = atoi( optarg );
-
-            if ((iDiscTrace < LCS_DISC_TRACE_MINIMUM || iDiscTrace > LCS_DISC_TRACE_MAXIMUM) && iDiscTrace != LCS_DISC_TRACE_ZERO)
-            {
-                // "%1d:%04X CTC: option %s value %s invalid"
-                WRMSG( HHC00916, "E", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname,
-                       "discard trace size", optarg );
-                return -1;
-            }
-
-            pLCSBLK->iDiscTrace = iDiscTrace;
+            // "%1d:%04X %s: option '%s' has been deprecated"
+            WRMSG( HHC01251, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "s" );
             break;
 
-        case 't':     // Size to be traced of structures or frames. Default is LCS_TRACE_LEN_DEFAULT, i.e. 128.
+        case 't':     // (DEPRECATED!)
 
-            iTraceLen = atoi( optarg );
-
-            if ((iTraceLen < LCS_TRACE_LEN_MINIMUM || iTraceLen > LCS_TRACE_LEN_MAXIMUM) && iTraceLen != LCS_TRACE_LEN_ZERO)
-            {
-                // "%1d:%04X CTC: option %s value %s invalid"
-                WRMSG( HHC00916, "E", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname,
-                       "maximum trace size", optarg );
-                return -1;
-            }
-
-            pLCSBLK->iTraceLen = iTraceLen;
+            // "%1d:%04X %s: option '%s' has been deprecated"
+            WRMSG( HHC01251, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "t" );
             break;
 
         case 'd':
@@ -3990,7 +3970,7 @@ static char*  ReadOAT( char* pszOATName, FILE* fp, char* pszBuff )
             if (c == '\0' || c == '\r')
                 continue;
 
-            // Check that statement does not overflow bufffer
+            // Check that statement does not overflow buffer
             if (iLen >= OAT_STMT_BUFSZ)
             {
                 // "CTC: error in file %s: line %d is too long"
@@ -4208,12 +4188,6 @@ static void*  LCS_AttnThread( void* arg)
     }  // end for ( ; ; )
 
     PTT_DEBUG( "ATTNTHRD: EXIT", 000, 000, 000 );
-
-//  {                                                                          /* FixMe! Remove! */
-//      char    tmp[256];                                                      /* FixMe! Remove! */
-//      snprintf( (char*)tmp, 256, "LCS_AttnThread terminated" );              /* FixMe! Remove! */
-//      WRMSG(HHC03984, "D", tmp );                                            /* FixMe! Remove! */
-//  }                                                                          /* FixMe! Remove! */
 
     return NULL;
 }   // End of LCS_AttnThread
@@ -4445,8 +4419,8 @@ void  LCS_Write_SNA( DEVBLK* pDEVBLK,   U32   sCount,
 
                     default:
                         PTT_DEBUG( "*BAF=Unsupported! ", hwTypeBaf, pDEVBLK->devnum, -1 );
-                        snprintf( unsupmsg, sizeof(unsupmsg), "LCS: lcs write: unsupported baffle type 0x%4.4X", hwTypeBaf );
-                        WRMSG(HHC03984, "W", unsupmsg );  /* FixMe! Proper message number! */
+                        snprintf( unsupmsg, sizeof(unsupmsg), "lcs write: unsupported baffle type 0x%4.4X", hwTypeBaf );
+                        WRMSG(HHC00933, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, unsupmsg );  /* FixMe! Proper msg number! */
                         break;
 
                     } // End of  switch (hwTypeBaf)
@@ -4701,8 +4675,7 @@ void Process_0D10 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     pLCSCONN = find_connection_by_outbound_token( pLCSDEV, pLCSBAF1->bTokenA );
     if (!pLCSCONN)
     {
-        WRMSG( HHC03984, "W", "LCSCONN not found");
-        /* FixMe! Need a proper error message here! */
+        WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (Process_0D10)");  /* FixMe! Proper error msg here! */
         return;
     }
 
@@ -4730,8 +4703,8 @@ void Process_0D10 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     {
         if ( iTHetcLen > 1493 )                                           // 1493 = 0x5D5
         {
-            snprintf( llcmsg, sizeof(llcmsg), "LCS: Ignoring over long data of %d bytes!!!", iTHetcLen );
-            WRMSG(HHC03984, "W", llcmsg );  /* FixMe! Proper message number! */
+            snprintf( llcmsg, sizeof(llcmsg), "Ignoring over long data of %d bytes!!!", iTHetcLen );
+            WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             return;
         }
         STORE_HW( pEthFrame->hwEthernetType, (U16)(iLPDULen + iTHetcLen) );     // Set LLC and TH etc length
@@ -4767,8 +4740,8 @@ void Process_0D10 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     {
         if (pLCSPORT->pLCSBLK->fDebug)
         {
-            snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC information frame sent: CR=%u, NR=%u, NS=%u", llc.hwCR, llc.hwNR, llc.hwNS );
-            WRMSG(HHC03984, "D", llcmsg );  /* FixMe! Proper message number! */
+            snprintf( llcmsg, sizeof(llcmsg), "LLC information frame sent: CR=%u, NR=%u, NS=%u", llc.hwCR, llc.hwNR, llc.hwNS );
+            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
         }
     }
     else
@@ -4825,8 +4798,7 @@ void Process_0D00 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     pLCSCONN = find_connection_by_outbound_token( pLCSDEV, pLCSBAF1->bTokenA );
     if (!pLCSCONN)
     {
-        WRMSG( HHC03984, "W", "LCSCONN not found");
-        /* FixMe! Need a proper error message here! */
+        WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (Process_0D00)");  /* FixMe! Proper error msg here! */
         return;
     }
 
@@ -4861,8 +4833,8 @@ void Process_0D00 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     {
         if (pLCSPORT->pLCSBLK->fDebug)
         {
-            snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "SABME" );
-            WRMSG(HHC03984, "D", llcmsg );  /* FixMe! Proper message number! */
+            snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "SABME" );
+            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
         }
     }
     else
@@ -4918,8 +4890,7 @@ void Process_8C0B (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     pLCSCONN = find_connection_by_outbound_token( pLCSDEV, pLCSBAF1->bTokenA );
     if (!pLCSCONN)
     {
-        WRMSG( HHC03984, "W", "LCSCONN not found");
-        /* FixMe! Need a proper error message here! */
+        WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (Process_8C0B)");  /* FixMe! Proper error msg here! */
         return;
     }
 
@@ -4952,8 +4923,8 @@ void Process_8C0B (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     {
         if (pLCSPORT->pLCSBLK->fDebug)
         {
-            snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "UA" );
-            WRMSG(HHC03984, "D", llcmsg );  /* FixMe! */
+            snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "UA" );
+            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
         }
     }
     else
@@ -5041,7 +5012,7 @@ static const BYTE Inbound_CC0A[INBOUND_CC0A_SIZE] =
 
         if (pLCSDEV->pLCSBLK->fDebug)
         {
-            WRMSG( HHC03984, "I", "Created LCSCONN Outbound");
+            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "Created LCSCONN Outbound (Process_0C0A)");
             net_data_trace( pDEVBLK, (BYTE*)pLCSCONN, sizeof(LCSCONN), NO_DIRECTION, 'D', "LCSCONN", 0 );
         }
 
@@ -5053,7 +5024,7 @@ static const BYTE Inbound_CC0A[INBOUND_CC0A_SIZE] =
         {
             if (pLCSDEV->pLCSBLK->fDebug)
             {
-                WRMSG( HHC03984, "I", "Found LCSCONN Inbound");
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "Found LCSCONN Inbound (Process_0C0A)");
                 net_data_trace( pDEVBLK, (BYTE*)pLCSCONN, sizeof(LCSCONN), NO_DIRECTION, 'D', "LCSCONN", 0 );
             }
 
@@ -5065,7 +5036,7 @@ static const BYTE Inbound_CC0A[INBOUND_CC0A_SIZE] =
 
             if (pLCSDEV->pLCSBLK->fDebug)
             {
-                WRMSG( HHC03984, "I", "Updated LCSCONN Inbound");
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "Updated LCSCONN Inbound (Process_0C0A)");
                 net_data_trace( pDEVBLK, (BYTE*)pLCSCONN, sizeof(LCSCONN), NO_DIRECTION, 'D', "LCSCONN", 0 );
             }
         }
@@ -5073,7 +5044,7 @@ static const BYTE Inbound_CC0A[INBOUND_CC0A_SIZE] =
         {
             if (pLCSDEV->pLCSBLK->fDebug)
             {
-                WRMSG( HHC03984, "E", "Found and released existing LCSCONN Outbound");
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "Found and released existing LCSCONN Outbound (Process_0C0A)");
                 net_data_trace( pDEVBLK, (BYTE*)pLCSCONN, sizeof(LCSCONN), NO_DIRECTION, 'D', "LCSCONN", 0 );
             }
 
@@ -5099,7 +5070,7 @@ static const BYTE Inbound_CC0A[INBOUND_CC0A_SIZE] =
 
             if (pLCSDEV->pLCSBLK->fDebug)
             {
-                WRMSG( HHC03984, "I", "Created LCSCONN Outbound");
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "Created LCSCONN Outbound (Process_0C0A)");
                 net_data_trace( pDEVBLK, (BYTE*)pLCSCONN, sizeof(LCSCONN), NO_DIRECTION, 'D', "LCSCONN", 0 );
             }
 
@@ -5163,7 +5134,7 @@ void Process_0C25 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
 
     pDEVBLK = pLCSDEV->pDEVBLK[ LCS_READ_SUBCHANN ];
     pLCSPORT = &pLCSDEV->pLCSBLK->Port[pLCSDEV->bPort];
-    memset( frame, 0, sizeof(frame) );                               // Clear area for ethernet fram
+    memset( frame, 0, sizeof(frame) );                               // Clear area for ethernet frame
     pEthFrame = (PETHFRM)&frame[0];
     iEthLen = 60;                                                    // Minimum ethernet frame length
 
@@ -5171,8 +5142,7 @@ void Process_0C25 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     pLCSCONN = find_connection_by_remote_mac( pLCSDEV, (MAC*)&pLCSBAF2->bByte11 );
     if (!pLCSCONN)
     {
-        WRMSG( HHC03984, "W", "LCSCONN not found");
-        /* FixMe! Need a proper error message here! */
+        WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (Process_0C25)");  /* FixMe! Proper error msg here! */
         return;
     }
 
@@ -5204,8 +5174,8 @@ void Process_0C25 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     {
         if (pLCSPORT->pLCSBLK->fDebug)
         {
-            snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "TEST" );
-            WRMSG(HHC03984, "D", llcmsg );  /* FixMe! */
+            snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "TEST" );
+            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
         }
     }
     else
@@ -5262,8 +5232,7 @@ void Process_0C22 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     pLCSCONN = find_connection_by_remote_mac( pLCSDEV, (MAC*)&pLCSBAF2->bByte11 );
     if (!pLCSCONN)
     {
-        WRMSG( HHC03984, "W", "LCSCONN not found");
-        /* FixMe! Need a proper error message here! */
+        WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (Process_0C22)");  /* FixMe! Proper error msg here! */
         return;
     }
 
@@ -5322,8 +5291,8 @@ void Process_0C22 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     {
         if (pLCSPORT->pLCSBLK->fDebug)
         {
-            snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "XID" );
-            WRMSG(HHC03984, "D", llcmsg );  /* FixMe! */
+            snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "XID" );
+            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
         }
     }
     else
@@ -5381,8 +5350,7 @@ void Process_8D00 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     pLCSCONN = find_connection_by_outbound_token( pLCSDEV, pLCSBAF1->bTokenA );
     if (!pLCSCONN)
     {
-        WRMSG( HHC03984, "W", "LCSCONN not found");
-        /* FixMe! Need a proper error message here! */
+        WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (Process_8D00)");  /* FixMe! Proper error msg here! */
         return;
     }
 
@@ -5417,8 +5385,8 @@ void Process_8D00 (PLCSDEV pLCSDEV, PLCSHDR pLCSHDR, PLCSBAF1 pLCSBAF1, PLCSBAF2
     {
         if (pLCSPORT->pLCSBLK->fDebug)
         {
-            snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "UA" );
-            WRMSG(HHC03984, "D", llcmsg );  /* FixMe! */
+            snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "UA" );
+            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
         }
     }
     else
@@ -5462,6 +5430,7 @@ static const BYTE Inbound_CC0B[INBOUND_CC0B_SIZE] =
                    0x00                                              /* Filler  */
                  };
 
+    DEVBLK*     pDEVBLK;
     PLCSCONN    pLCSCONN;
     PLCSIBH     pLCSIBH;
     PLCSHDR     pInHDR;
@@ -5474,6 +5443,8 @@ static const BYTE Inbound_CC0B[INBOUND_CC0B_SIZE] =
     UNREFERENCED( pOutBAF1     );
     UNREFERENCED( hwLenOutBaf1 );
     UNREFERENCED( hwLenOutBaf2 );
+
+    pDEVBLK = pLCSDEV->pDEVBLK[ LCS_READ_SUBCHANN ];
 
     // Find the connection block.
     // I wish I knew what bByte07 == 0x02 or 0x04 actually meant!
@@ -5491,8 +5462,7 @@ static const BYTE Inbound_CC0B[INBOUND_CC0B_SIZE] =
     }
     if (!pLCSCONN)
     {
-        WRMSG( HHC03984, "W", "LCSCONN not found");
-        /* FixMe! Need a proper error message here! */
+        WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (Process_0C0B)");  /* FixMe! Proper error msg here! */
         return;
     }
 
@@ -6111,8 +6081,6 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
     BYTE        frameout[64];
     char        llcmsg[256];
 
-    UNREFERENCED( iSize );
-
     pDEVBLK = pLCSDEV->pDEVBLK[ LCS_READ_SUBCHANN ];  /* SNA has only one device */
     pLCSBLK = pLCSDEV->pLCSBLK;
 
@@ -6131,6 +6099,7 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
     // Discard the frame if the 802.2 LLC appears to be questionable.
     if ( !illcsize ) goto msg970_return;
+    if ( !iSize ) goto msg970_return;
 
     //
     switch (llc.hwType)
@@ -6141,16 +6110,15 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
         if (pLCSBLK->fDebug)
         {
-          snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC information frame received: CR=%u, NR=%u, NS=%u", llc.hwCR, llc.hwNR, llc.hwNS );
-          WRMSG(HHC03984, "D", llcmsg );
+            snprintf( llcmsg, sizeof(llcmsg), "LLC information frame received: CR=%u, NR=%u, NS=%u", llc.hwCR, llc.hwNR, llc.hwNS );
+            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
         }
 
         // Inbound TH etc, find the connection block.
         pLCSCONN = find_connection_by_remote_mac( pLCSDEV, &pEthFrame->bSrcMAC );
         if (!pLCSCONN)
         {
-            WRMSG( HHC03984, "W", "LCSCONN not found");
-            /* FixMe! Need a proper error message here! */
+            WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (information)");  /* FixMe! Proper error msg here! */
             break;
         }
 
@@ -6256,8 +6224,8 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
         {
             if (pLCSPORT->pLCSBLK->fDebug)
             {
-                snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC supervisory frame sent: CR=%u, SS=%s, PF=%u, NR=%u", llcout.hwCR, "Receiver Ready", llcout.hwPF, llcout.hwNR );
-                WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC supervisory frame sent: CR=%u, SS=%s, PF=%u, NR=%u", llcout.hwCR, "Receiver Ready", llcout.hwPF, llcout.hwNR );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
         }
         else
@@ -6284,16 +6252,15 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC supervisory frame received: CR=%u, SS=%s, PF=%u, NR=%u", llc.hwCR, "Receiver Ready", llc.hwPF, llc.hwNR );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC supervisory frame received: CR=%u, SS=%s, PF=%u, NR=%u", llc.hwCR, "Receiver Ready", llc.hwPF, llc.hwNR );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             // Find the connection block.
             pLCSCONN = find_connection_by_remote_mac( pLCSDEV, &pEthFrame->bSrcMAC );
             if (!pLCSCONN)
             {
-                WRMSG( HHC03984, "W", "LCSCONN not found");
-                /* FixMe! Need a proper error message here! */
+                WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (RR)");  /* FixMe! Proper error msg here! */
                 break;
             }
 
@@ -6341,7 +6308,7 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
                 if (pLCSPORT->pLCSBLK->fDebug)
                 {
                     snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC supervisory frame sent: CR=%u, SS=%s, PF=%u, NR=%u", llcout.hwCR, "Receiver Ready", llcout.hwPF, llcout.hwNR );
-                    WRMSG(HHC03984, "D", llcmsg );
+                    WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
                 }
             }
             else
@@ -6358,8 +6325,8 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC supervisory frame received: CR=%u, SS=%s, PF=%u, NR=%u", llc.hwCR, "Receiver Not Ready", llc.hwPF, llc.hwNR );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC supervisory frame received: CR=%u, SS=%s, PF=%u, NR=%u", llc.hwCR, "Receiver Not Ready", llc.hwPF, llc.hwNR );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             break;
@@ -6369,8 +6336,8 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC supervisory frame received: CR=%u, SS=%s, PF=%u, NR=%u", llc.hwCR, "Reject", llc.hwPF, llc.hwNR );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC supervisory frame received: CR=%u, SS=%s, PF=%u, NR=%u", llc.hwCR, "Reject", llc.hwPF, llc.hwNR );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             break;
@@ -6394,8 +6361,8 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "DM" );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "DM" );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             break;
@@ -6405,16 +6372,15 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "DISC" );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "DISC" );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             // Find the connection block.
             pLCSCONN = find_connection_by_remote_mac( pLCSDEV, &pEthFrame->bSrcMAC );
             if (!pLCSCONN)
             {
-                WRMSG( HHC03984, "W", "LCSCONN not found");
-                /* FixMe! Need a proper error message here! */
+                WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (DISC cmd)");  /* FixMe! Proper error msg here! */
                 break;
             }
 
@@ -6445,16 +6411,15 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "UA" );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "UA" );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             // Find the connection block.
             pLCSCONN = find_connection_by_remote_mac( pLCSDEV, &pEthFrame->bSrcMAC );
             if (!pLCSCONN)
             {
-                WRMSG( HHC03984, "W", "LCSCONN not found");
-                /* FixMe! Need a proper error message here! */
+                WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (UA rsp)");  /* FixMe! Proper error msg here! */
                 break;
             }
 
@@ -6490,16 +6455,15 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "SABME" );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "SABME" );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             // Find the connection block.
             pLCSCONN = find_connection_by_remote_mac( pLCSDEV, &pEthFrame->bSrcMAC );
             if (!pLCSCONN)
             {
-                WRMSG( HHC03984, "W", "LCSCONN not found");
-                /* FixMe! Need a proper error message here! */
+                WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (SABME cmd)");  /* FixMe! Proper error msg here! */
                 break;
             }
 
@@ -6553,8 +6517,7 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
         // The Z bit indicates that the NR that the control field carries
         // indicated in bytes 0 and 1 does not refer to either the next I frame
         // or an I frame that has already been transmitted but not acknowledged.
-        //   Note: It is all right to receive the the same NR count multiple
-        //   times.
+        //   Note: It is all right to receive the same NR count multiple times.
         //   The NR count is only invalid if the count references an I frame
         //   that has already been acknowledged or if the count skips ahead to
         //   one that has not been transmitted yet. The former is the most
@@ -6576,11 +6539,11 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "FRMR" );
-              WRMSG(HHC03984, "D", llcmsg );
-              snprintf( llcmsg, sizeof(llcmsg), "     CF=%4.4X, NR=%u, NS=%u, V=%u, Z=%u, Y=%u, X=%u, W=%u",
-                                          llc.hwCF, llc.hwNR, llc.hwNS, llc.hwV, llc.hwZ, llc.hwY, llc.hwX, llc.hwW );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "FRMR" );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
+                snprintf( llcmsg, sizeof(llcmsg), "CF=%4.4X, NR=%u, NS=%u, V=%u, Z=%u, Y=%u, X=%u, W=%u",
+                                            llc.hwCF, llc.hwNR, llc.hwNS, llc.hwV, llc.hwZ, llc.hwY, llc.hwX, llc.hwW );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             break;
@@ -6598,8 +6561,8 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "XID" );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "XID" );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             // Calculate the size of the XID0 or the XID3 and CV's.
@@ -6611,8 +6574,7 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
             {
                 if (!pLCSCONN)
                 {
-                    WRMSG( HHC03984, "W", "LCSCONN not found");
-                    /* FixMe! Need a proper error message here! */
+                    WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (XID rsp)");  /* FixMe! Proper error msg here! */
                     break;
                 }
             }
@@ -6622,8 +6584,7 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
                 {
                     if ( iDatasize > 0 )  // Is there an XID0 or an XID3 and CV's?
                     {
-                        WRMSG( HHC03984, "W", "LCSCONN not found");
-                        /* FixMe! Need a proper error message here! */
+                        WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (XID cmd)");  /* FixMe! Proper error msg here! */
                         break;
                     }
 
@@ -6639,7 +6600,7 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
                     if (pLCSDEV->pLCSBLK->fDebug)
                     {
-                        WRMSG( HHC03984, "I", "Created LCSCONN Inbound");
+                        WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "Created LCSCONN Inbound (XID cmd)");  /* FixMe! Proper error msg here! */
                         net_data_trace( pDEVBLK, (BYTE*)pLCSCONN, sizeof(LCSCONN), NO_DIRECTION, 'D', "LCSCONN", 0 );
                     }
 
@@ -6651,7 +6612,7 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
                     {
                         if (pLCSDEV->pLCSBLK->fDebug)
                         {
-                            WRMSG( HHC03984, "I", "Found LCSCONN Inbound");
+                            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "Found LCSCONN Inbound (XID cmd)");  /* FixMe! Proper error msg here! */
                             net_data_trace( pDEVBLK, (BYTE*)pLCSCONN, sizeof(LCSCONN), NO_DIRECTION, 'D', "LCSCONN", 0 );
                         }
                     }
@@ -6659,7 +6620,7 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
                     {
                         if (pLCSDEV->pLCSBLK->fDebug)
                         {
-                            WRMSG( HHC03984, "W", "Found existing LCSCONN Outbound, changed to LCSCONN Inbound");
+                            WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "Found existing LCSCONN Outbound, changed to LCSCON Inbound (XID cmd)");  /* FixMe! Proper error msg here! */
                             net_data_trace( pDEVBLK, (BYTE*)pLCSCONN, sizeof(LCSCONN), NO_DIRECTION, 'D', "LCSCONN", 0 );
                         }
 
@@ -6748,19 +6709,18 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
 
             if (pLCSBLK->fDebug)
             {
-              snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "TEST" );
-              WRMSG(HHC03984, "D", llcmsg );
+                snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame received: CR=%u, M=%s", llc.hwCR, "TEST" );
+                WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
             }
 
             if (llc.hwCR)  // Response. Tell VTAM the remote system has responded to VTAM's TEST.
             {
 
-                // XID response, find the connection block.
+                // TEST response, find the connection block.
                 pLCSCONN = find_connection_by_remote_mac( pLCSDEV, &pEthFrame->bSrcMAC );
                 if (!pLCSCONN)
                 {
-                    WRMSG( HHC03984, "W", "LCSCONN not found");
-                    /* FixMe! Need a proper error message here! */
+                    WRMSG( HHC03983, "W", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, "LCSCONN not found (TEST rsp)");  /* FixMe! Proper error msg here! */
                     break;
                 }
 
@@ -6794,9 +6754,29 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
             else  // Command. Respond to the TEST from the remote system.
             {
 
-                memset( frameout, 0, sizeof(frameout) );       // Clear area for ethernet fram
-                pEthFrameOut = (PETHFRM)&frameout[0];
-                iEthLenOut = 60;                               // Minimum ethernet frame length
+                // The ANSI/IEEE Std 802.2 in a section titled "Uses of the TEST
+                // command PDU and response PDU" says "Successful completion of the
+                // test consists of sending a TEST command PDU with a particular
+                // information field ... to the designated destination LLC address
+                // and receiving, in return, the identical information field in a
+                // TEST response PDU.". The information field seems to be anything
+                // that follows the Unnumbered Frame LLC.
+
+                // Allocate a buffer the same size as the frame containing the
+                // accepted TEST command PDU, and copy the TEST command PDU. The
+                // copied command PDU will be modified to become the response PDU.
+                pEthFrameOut = malloc( iSize );    // Allocate the buffer
+                if (!pEthFrameOut)                 // if the allocate failed...
+                {
+                    // Report the bad news.
+                    MSGBUF( llcmsg, "malloc(%d)", (int)iSize );
+                    // HHC00900 "%1d:%04X %s: error in function %s: %s"
+                    WRMSG(HHC00900, "E", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname,
+                                         llcmsg, strerror(errno) );
+                    break;
+                }
+                memcpy( pEthFrameOut, pEthFrame, iSize );
+                iEthLenOut = iSize;
 
                 //
                 memset( &llcout, 0, sizeof(LLC) );
@@ -6811,7 +6791,6 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
                 memcpy( &pEthFrameOut->bDestMAC, &pEthFrame->bSrcMAC, IFHWADDRLEN );  // Copy destination MAC address
                 memcpy( &pEthFrameOut->bSrcMAC, &pEthFrame->bDestMAC, IFHWADDRLEN );  // Copy source MAC address
                 iLPDULenOut = BuildLLC( &llcout, pEthFrameOut->bData);                // Build LLC PDU
-                STORE_HW( pEthFrameOut->hwEthernetType, (U16)iLPDULenOut );           // Set data length
 
                 // Trace Ethernet frame before sending to TAP device
                 if (pLCSBLK->fDebug)
@@ -6827,8 +6806,8 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
                 {
                     if (pLCSPORT->pLCSBLK->fDebug)
                     {
-                        snprintf( llcmsg, sizeof(llcmsg), "LCS: LLC unnumbered frame sent: CR=%u, M=%s", llc.hwCR, "TEST" );
-                        WRMSG(HHC03984, "D", llcmsg );
+                        snprintf( llcmsg, sizeof(llcmsg), "LLC unnumbered frame sent: CR=%u, M=%s", llcout.hwCR, "TEST" );
+                        WRMSG( HHC03983, "D", SSID_TO_LCSS(pDEVBLK->ssid), pDEVBLK->devnum, pDEVBLK->typname, llcmsg );  /* FixMe! Proper msg number! */
                     }
                 }
                 else
@@ -6837,6 +6816,9 @@ static const BYTE Inbound_CD00[INBOUND_CD00_SIZE] =
     //??            pLCSDEV->fTuntapError = TRUE;
                     PTT_TIMING( "*WRITE ERR", 0, iEthLenOut, 1 );
                 }
+
+                // Free the buffer containing the TEST response PDU.
+                free( pEthFrameOut );
 
             }
 
@@ -6914,7 +6896,7 @@ msg970_return:
 // probably should if real LCS devices do (I was unable
 // to determine whether they do or not). -- Fish
 
-// FixMe: It would be much more efficent to skip the frame buffer entriely,
+// FixMe: It would be much more efficient to skip the frame buffer entirely,
 //        and move the data directly to the pIOBuf area.
 //        We could them dispose of the frame buffer, and only allocate it
 //        for IP devices.
@@ -7899,7 +7881,7 @@ DEVHND lcs_device_hndinfo =
 };
 
 
-/* Libtool static name colision resolution */
+/* Libtool static name collision resolution */
 /* note : lt_dlopen will look for symbol & modulename_LTX_symbol */
 
 #if defined( HDL_USE_LIBTOOL )

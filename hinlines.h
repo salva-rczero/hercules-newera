@@ -234,6 +234,38 @@ static inline void synchronize_cpus( REGS* regs, const char* location )
         }
     }
 
+    /* Give the active processors a moment to reach their sync point
+     * while we keep holding intlock: none that has turned on intwait
+     * can go on before we release it. Never wait forever, as one may
+     * be waiting for a lock whose owner is waiting for intlock.
+     */
+    if (n && mask && sysblk.sync_spins)
+    {
+        int spins = sysblk.sync_spins;
+
+        sysblk.sync_parking = true;
+
+        for (i=0; mask && i < sysblk.hicpu; ++i)
+        {
+            if (mask & CPU_BIT( i ))
+            {
+                i_regs = sysblk.regs[i];
+
+                while (!AT_SYNCPOINT( i_regs ) && spins > 0)
+                {
+                    CPU_RELAX();
+                    --spins;
+                }
+
+                if (AT_SYNCPOINT( i_regs ))
+                    mask ^= CPU_BIT( i );
+            }
+        }
+
+        if (mask)
+            sysblk.sync_parking = false;
+    }
+
     /* If any interrupts are pending with active processors, other than
      * self, open an interrupt window for those processors prior to
      * considering self as synchronized.
@@ -244,6 +276,7 @@ static inline void synchronize_cpus( REGS* regs, const char* location )
         sysblk.syncing   = true;
 
         sysblk.intowner  = LOCK_OWNER_NONE;
+        while (sysblk.sync_mask) /* (the wait can end spuriously) */
         {
             hthread_wait_condition( &sysblk.all_synced_cond, &sysblk.intlock, location );
         }
@@ -254,8 +287,10 @@ static inline void synchronize_cpus( REGS* regs, const char* location )
     }
     /* All active processors other than self, are now waiting at their
      * respective sync point. We may now safely proceed doing whatever
-     * it is we need to do.
+     * it is we need to do. (The sync: see everything that they stored
+     * before they turned on intwait.)
      */
+    HARDWARE_SYNC();
 }
 
 /*-------------------------------------------------------------------*/
@@ -378,7 +413,18 @@ static inline void Interrupt_Lock_Obtained( REGS* regs, const char* location )
 static inline void Obtain_Interrupt_Lock( REGS* regs, const char* location )
 {
     if (regs)
+    {
+        int spins = sysblk.sync_spins;
+
+        /* All our storage accesses must be done before we claim to be
+           at a sync point: see synchronize_cpus */
+        HARDWARE_SYNC();
         HOSTREGS->intwait = true;
+
+        /* Try not to fall asleep if the lock will soon be released */
+        while (sysblk.sync_parking && spins-- > 0)
+            CPU_RELAX();
+    }
     hthread_obtain_lock( &sysblk.intlock, location );
     Interrupt_Lock_Obtained( regs, location );
 }
@@ -388,12 +434,13 @@ static inline void Obtain_Interrupt_Lock( REGS* regs, const char* location )
 static inline int Try_Obtain_Interrupt_Lock( REGS* regs, const char* location )
 {
     int rc;
-    if (regs)
-        HOSTREGS->intwait = true;
     if ((rc = hthread_try_obtain_lock( &sysblk.intlock, location )) == 0)
+    {
+        /* intwait may only be changed to false while holding intlock */
+        if (regs)
+            HOSTREGS->intwait = true;
         Interrupt_Lock_Obtained( regs, location );
-    else if (regs)
-        HOSTREGS->intwait = false;
+    }
     return rc;
 }
 
@@ -404,6 +451,8 @@ static inline void Release_Interrupt_Lock( REGS* regs, const char* location )
     UNREFERENCED( regs );
     sysblk.intowner = LOCK_OWNER_NONE;
     hthread_release_lock( &sysblk.intlock, location );
+    if (sysblk.sync_parking)
+        sysblk.sync_parking = false;
 }
 
 /*-------------------------------------------------------------------*/
@@ -438,11 +487,40 @@ static inline void atomic_update64( volatile S64* p, S64 count )
 #endif
 
 /*-------------------------------------------------------------------*/
-/*           Atomically update SYSBLK Instruction Counter            */
+/*              System-wide instruction counter                      */
+/*                                                                   */
+/* Each CPU thread counts into its own monotonic U64 regs->instcount */
+/* with plain stores. A single atomic counter updated by every CPU   */
+/* after every burst of instructions keeps its cache line moving     */
+/* between CPUs, and does not scale with the number of CPUs.         */
+/*                                                                   */
+/* The system total is computed on demand (panel, DIAGNOSE X'F09',   */
+/* automatic tracing, instruction count history). Each REGS is read  */
+/* under its cpulock, like the timer thread does: the REGS of a CPU  */
+/* is reallocated when it changes architecture mode and freed when   */
+/* it is deconfigured, at which point its count is added to          */
+/* instcount_base.                                                   */
+/*-------------------------------------------------------------------*/
+static INLINE U64 sysblk_instcount()
+{
+    U64 total = sysblk.instcount_base;
+    int cpu;
+    for (cpu = 0; cpu < sysblk.hicpu; cpu++)
+    {
+        obtain_lock( &sysblk.cpulock[ cpu ]);
+        if (sysblk.regs[ cpu ])
+            total += sysblk.regs[ cpu ]->instcount;
+        release_lock( &sysblk.cpulock[ cpu ]);
+    }
+    return total;
+}
+
+/*-------------------------------------------------------------------*/
+/*           Atomically update SYSBLK SIOs Counter                   */
 /*-------------------------------------------------------------------*/
 
-#define UPDATE_SYSBLK_INSTCOUNT( _count ) \
-        atomic_update64( &sysblk.instcount, (_count) )
+#define UPDATE_SYSBLK_SIOSCOUNT( _count ) \
+        atomic_update64( &sysblk.sioscount, (_count) )
 
 /*-------------------------------------------------------------------*/
 /* Stop ALL CPUs                                      (INTLOCK held) */

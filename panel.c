@@ -240,10 +240,10 @@ static FILE *confp   = NULL;            /* Console file pointer      */
 
 typedef struct _PANMSG      /* Panel message control block structure */
 {
-    struct _PANMSG*     next;           /* --> next entry in chain   */
-    struct _PANMSG*     prev;           /* --> prev entry in chain   */
-    int                 msgnum;         /* msgbuf 0-relative entry#  */
-    char                msg[MSG_SIZE];  /* text of panel message     */
+    struct _PANMSG*     next;               /* --> next entry in chain   */
+    struct _PANMSG*     prev;               /* --> prev entry in chain   */
+    int                 msgnum;             /* msgbuf 0-relative entry#  */
+    char                msg[MSG_SIZE + 1];  /* text of panel message     */
 }
 PANMSG;                     /* Panel message control block structure */
 
@@ -1237,16 +1237,21 @@ static void NP_update(REGS *regs)
     /* Rates */
     if ((!NPmips_valid || sysblk.mipsrate != NPmips) && sysblk.hicpu)
     {
+        /* display mipsrate from ic_history (mips command) if panel has been enabled; */
+        /* otherwise standard sysblk.mipsrate                                         */
+        U32 current_mipsrate;
+        current_mipsrate = (sysblk.ic_history_panel_enabled ? ( (U32) ( sysblk.ic_history_current_mips * 1000000.0 ) ) : sysblk.mipsrate );
+
         set_color (COLOR_LIGHT_YELLOW, COLOR_BLACK);
         set_pos (BUTTONS_LINE, 1);
-        if((sysblk.mipsrate / 1000000) > 999)
-          MSGBUF(buf, "%2d,%03d", sysblk.mipsrate / 1000000000, sysblk.mipsrate % 1000000000 / 1000000);
-        else if((sysblk.mipsrate / 1000000) > 99)
-          MSGBUF(buf, "%4d.%01d", sysblk.mipsrate / 1000000, sysblk.mipsrate % 1000000 / 100000);
-        else if((sysblk.mipsrate / 1000000) > 9)
-          MSGBUF(buf, "%3d.%02d", sysblk.mipsrate / 1000000, sysblk.mipsrate % 1000000 / 10000);
+        if((current_mipsrate / 1000000) > 999)
+          MSGBUF(buf, "%2d,%03d", current_mipsrate / 1000000000, current_mipsrate % 1000000000 / 1000000);
+        else if((current_mipsrate / 1000000) > 99)
+          MSGBUF(buf, "%4d.%01d", current_mipsrate / 1000000, current_mipsrate % 1000000 / 100000);
+        else if((current_mipsrate / 1000000) > 9)
+          MSGBUF(buf, "%3d.%02d", current_mipsrate / 1000000, current_mipsrate % 1000000 / 10000);
         else
-          MSGBUF(buf, "%2d.%03d", sysblk.mipsrate / 1000000, sysblk.mipsrate % 1000000 / 1000);
+          MSGBUF(buf, "%2d.%03d", current_mipsrate / 1000000, current_mipsrate % 1000000 / 1000);
         draw_text (buf);
         NPmips = sysblk.mipsrate;
         NPmips_valid = 1;
@@ -1260,9 +1265,15 @@ static void NP_update(REGS *regs)
 #endif
     )
     {
+
+        /* display iorate from ic_history (mips command) if panel has been enabled; */
+        /* otherwise standard sysblk.siosrate                                       */
+        U32 current_iorate;
+        current_iorate = (sysblk.ic_history_panel_enabled ? ( (U32) (sysblk.ic_history_current_sios + 0.5 ) ) : sysblk.siosrate );
+
         set_color (COLOR_LIGHT_YELLOW, COLOR_BLACK);
         set_pos (BUTTONS_LINE, 8);
-        MSGBUF(buf, "%6.6s", format_int(sysblk.siosrate));
+        MSGBUF(buf, "%6.6s", format_int(current_iorate));
         draw_text (buf);
         NPsios = sysblk.siosrate;
         NPsios_valid = 1;
@@ -1741,8 +1752,6 @@ size_t  loopcount;                      /* Number of iterations done */
     // panel cleanup is now handled directly in the panel thread.
     //hdl_addshut( "panel_cleanup", panel_cleanup, NULL );
 
-    history_init();
-
 #if defined(HAVE_REGEX_H) || defined(HAVE_PCRE)
     init_HHC_regexp();
 #endif
@@ -1793,6 +1802,7 @@ size_t  loopcount;                      /* Number of iterations done */
         curmsg->prev = curmsg - 1;
         curmsg->msgnum = i;
         memset(curmsg->msg,SPACE,MSG_SIZE);
+        curmsg->msg[MSG_SIZE] = '\0';
     }
 
     /* Complete the circle */
@@ -1838,6 +1848,7 @@ size_t  loopcount;                      /* Number of iterations done */
         curr_int_start_time = time( NULL );
 
     prev_int_start_time = curr_int_start_time;
+    memset( prev_psw, 0, sizeof( prev_psw ) );
 
     /* Process messages and commands */
     for (loopcount = 0; ; loopcount++)
@@ -2919,6 +2930,7 @@ FinishShutdown:
 
                 /* Copy message into next available PANMSG slot */
                 memcpy( curmsg->msg, readbuf, MSG_SIZE );
+                curmsg->msg[MSG_SIZE] = '\0';
 
             } /* end if (!readoff || readoff >= MSG_SIZE) */
         } /* end Read message bytes until newline... */
@@ -2961,9 +2973,9 @@ FinishShutdown:
             || memcmp( curr_psw, prev_psw, sizeof( curr_psw )) != 0
             || prev_cpupct    != regs->cpupct
             || prev_cpustate  != regs->cpustate
-            || prev_instcount != sysblk.instcount
-            || prev_mipsrate  != sysblk.mipsrate
-            || prev_siosrate  != sysblk.siosrate
+            || prev_instcount != sysblk_instcount()
+            || prev_mipsrate  != (sysblk.ic_history_panel_enabled ? ( (U32) ( sysblk.ic_history_current_mips * 1000000.0 ) ) : sysblk.mipsrate )
+            || prev_siosrate  != (sysblk.ic_history_panel_enabled ? ( (U32) ( sysblk.ic_history_current_sios + 0.5) ) : sysblk.siosrate )
 #if defined( OPTION_SHARED_DEVICES )
             || prev_shrdcount != sysblk.shrdcount
 #endif
@@ -2973,9 +2985,9 @@ FinishShutdown:
             memcpy( prev_psw, curr_psw, sizeof( prev_psw ));
             prev_cpupct    = regs->cpupct;
             prev_cpustate  = regs->cpustate;
-            prev_instcount = sysblk.instcount;
-            prev_mipsrate  = sysblk.mipsrate;
-            prev_siosrate  = sysblk.siosrate;
+            prev_instcount = sysblk_instcount();
+            prev_mipsrate  = (sysblk.ic_history_panel_enabled ? ( (U32) (sysblk.ic_history_current_mips * 1000000.0) ) : sysblk.mipsrate );
+            prev_siosrate  = (sysblk.ic_history_panel_enabled ? ( (U32) (sysblk.ic_history_current_sios + 0.5 ) ) : sysblk.siosrate );
 #if defined( OPTION_SHARED_DEVICES )
             prev_shrdcount = sysblk.shrdcount;
 #endif
@@ -3322,7 +3334,7 @@ PANMSG* p;
     {
         set_screen_color( stderr, COLOR_DEFAULT_FG, COLOR_DEFAULT_BG );
         //clear_screen( stderr );
-        // progremmers note: clear_screen appears to have side-efect of flushing the screen.
+        // programmer note: clear_screen appears to have side-effect of flushing the screen.
         // So use, blank_panel which directly clears the screen with spaces.
         blank_panel();
 

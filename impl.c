@@ -97,6 +97,28 @@ static int process_args( int argc, char* argv[] );
 #define PROCESS_ARGS_EXIT   2
 /* End of forward declarations.                                      */
 
+#if ! defined(_MSVC_)
+/*-------------------------------------------------------------------*/
+/* Point an existing open FD to the null device                      */
+/*-------------------------------------------------------------------*/
+int
+fd_to_null(int desired_fd, int mode)
+{
+  int null_fd = open("/dev/null", mode);
+
+  if (null_fd == desired_fd || null_fd < 0)
+    return null_fd;
+  else
+    {
+      int fd2 = dup2(null_fd, desired_fd);
+      int saved_errno = errno;
+      close(null_fd);
+      errno = saved_errno;
+      return fd2;
+    }
+}                                     
+#endif
+
 /*-------------------------------------------------------------------*/
 /* Register a LOG callback                                           */
 /*-------------------------------------------------------------------*/
@@ -257,7 +279,7 @@ static BOOL WINAPI console_ctrl_handler( DWORD signo )
     //  we only have a maximum of 5 seconds to return TRUE from
     //  the CTRL_CLOSE_EVENT signal. Thus, as normal shutdowns
     //  may likely take longer than 5 seconds and our goal is
-    //  to try hard to shutdown Hercules as gracfully as we can,
+    //  to try hard to shutdown Hercules as gracefully as we can,
     //  we are left with little choice but to always perform
     //  an immediate/emergency shutdown for CTRL_CLOSE_EVENT.
     //
@@ -331,7 +353,7 @@ static LRESULT CALLBACK MainWndProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM 
     //  TRUE from WM_QUERYENDSESSION or return 0 from WM_ENDSESSION,
     //  and since a normal shutdown may likely take longer than 5
     //  seconds and our goal is to try hard to shutdown Hercules as
-    //  gracfully as possible, we are left with little choice but to
+    //  gracefully as possible, we are left with little choice but to
     //  perform an immediate emergency shutdown once we receive the
     //  WM_ENDSESSION message with a WPARAM value of TRUE.
     //
@@ -964,8 +986,12 @@ static void check_host_instruction_availability()
 
     /* Then report all of the ones that aren't available */
     // "WARNING: Host does not support the '%s' instruction"
+
+/* INTEL X64 processor? */
+#if defined( __x86_64__ ) || defined( _M_X64 )
     if (!sysblk.have_PCLMULQDQ) WRMSG( HHC00026, "W", "PCLMULQDQ" );
 //  if (!sysblk.have_XXXXXXXXX) WRMSG( HHC00026, "W", "XXXXXXXXX" );
+#endif
 }
 
 /*-------------------------------------------------------------------*/
@@ -975,7 +1001,7 @@ DLL_EXPORT int impl( int argc, char* argv[] )
 {
 TID     rctid;                          /* RC file thread identifier */
 TID     logcbtid;                       /* RC file thread identifier */
-int     rc, maxprio, minprio;
+int     rc;
 
     SET_THREAD_NAME( IMPL_THREAD_NAME );
 
@@ -985,15 +1011,19 @@ int     rc, maxprio, minprio;
     /* Save minprio/maxprio, which were set in bootstrap.c when it
        called SET_THREAD_NAME at or near the beginning of main().
     */
-    minprio = sysblk.minprio;
-    maxprio = sysblk.maxprio;
+    {
+        int minprio, maxprio;
 
-    /* Clear the system configuration block (SYSBLK) to zero */
-    memset( &sysblk, 0, sizeof( SYSBLK ) );
+        minprio = sysblk.minprio;
+        maxprio = sysblk.maxprio;
 
-    /* Restore saved minprio/maxprio into SYSBLK */
-    sysblk.minprio = minprio;
-    sysblk.maxprio = maxprio;
+        /* Clear the system configuration block (SYSBLK) to zero */
+        memset( &sysblk, 0, sizeof( SYSBLK ) );
+
+        /* Restore saved minprio/maxprio into SYSBLK */
+        sysblk.minprio = minprio;
+        sysblk.maxprio = maxprio;
+    }
 
     // Check if, and remember, if debugger is present...
     // (must be done AFTER sysblk has been set to zero)
@@ -1035,7 +1065,7 @@ int     rc, maxprio, minprio;
     */
     if (argc == 2 && strcmp(argv[1], "--version") == 0)
     {
-        display_version(stdout, 0, NULL);
+        display_version(stdout, -1, NULL);
         return 0;
     }
 
@@ -1052,8 +1082,55 @@ int     rc, maxprio, minprio;
     if (argc >= 1 && strncmp( argv[argc-1], "EXTERNALGUI", 11 ) == 0)
     {
         extgui = TRUE;
+        sysblk.gui_verstr = "";
+        sysblk.gui_vernum = 0;
+        initialize_lock( &sysblk.gui_msglock );
         argc--;
     }
+
+#if ! defined(_MSVC_)      // LINUX or MacOs
+    /*
+     * process the NoUI options very early so we don't
+     * spew output on the console during startup and shutdown.
+     * NOTE: "nohup" started processes already have ttys detached AND
+     *       stdin is redirected to /dev/null AS WRITEABLE ONLY !
+     */
+    {
+        int i;
+        char *aptr;
+        
+        for (i = 1; i < argc; i++) {
+            aptr = argv[i];
+            if ( ! strcmp(aptr, "--NoUI")   || ! strcmp(aptr, "-n") ||
+                 ! strcmp(aptr, "--daemon") || ! strcmp(aptr, "-d")) {
+                WRMSG( HHC01414, "I", "NoUI mode: Detaching tty" );
+                sysblk.NoUI_mode = 1;
+
+                /* no UI mode so detach ALL ttys */
+                if (isatty(STDIN_FILENO))
+                {
+                    if (fd_to_null(STDIN_FILENO, O_RDONLY) < 0)
+                        WRMSG( HHC01414, "W", "NoUI mode: Failed to disconnect stdin tty" );
+                    clearerr(stdin);
+                }
+                if (isatty(STDOUT_FILENO))
+                {
+                    if (fd_to_null(STDOUT_FILENO, O_WRONLY) < 0)
+                        WRMSG( HHC01414, "W", "NoUI mode: Failed to disconnect stdout tty" );
+                    clearerr(stdout);
+                }
+                if (isatty(STDERR_FILENO))
+                {
+                    if (fd_to_null(STDERR_FILENO, O_WRONLY) < 0)
+                        WRMSG( HHC01414, "W", "NoUI mode: Failed to disconnect stderr tty" );
+                    clearerr(stderr);
+                }
+                break;
+            }
+        }  
+    } 
+#endif
+
 
     /* Initialize Hercules Threading package */
     hthreads_internal_init();
@@ -1109,7 +1186,8 @@ int     rc, maxprio, minprio;
     sysblk.sysgroup = DEFAULT_SYSGROUP;
 
     /* set default console port addresses */
-    sysblk.cnslport = strdup("3270");
+    sysblk.cnslport   = strdup("3270");
+    sysblk.wscnslport = NULL;       /* WebSocket console: opt-in only */
 
     /* Initialize automatic creation of missing tape file to default */
     sysblk.auto_tape_create = DEF_AUTO_TAPE_CREATE;
@@ -1144,7 +1222,7 @@ int     rc, maxprio, minprio;
     sysblk.lparmode = 1;                /* LPARNUM 1    # LPAR ID 01 */
     sysblk.lparnum  = 1;                /* ...                       */
     sysblk.cpuidfmt = 0;                /* CPUIDFMT 0                */
-    sysblk.operation_mode = om_mif;     /* Default to MIF operaitons */
+    sysblk.operation_mode = om_mif;     /* Default to MIF operations */
 
     /* set default CPU identifier */
     sysblk.cpumodel = 0x0586;
@@ -1159,6 +1237,7 @@ int     rc, maxprio, minprio;
     sysblk.pgminttr = OS_DEFAULT;
     sysblk.ostailor = OSTAILOR_DEFAULT;
 
+    sysblk.sync_spins = DEF_SYNC_SPINS;
     sysblk.timerint = DEF_TOD_UPDATE_USECS;
 
 #if defined( _FEATURE_073_TRANSACT_EXEC_FACILITY )
@@ -1222,6 +1301,8 @@ int     rc, maxprio, minprio;
     initialize_lock( &sysblk.crwlock  );
     initialize_lock( &sysblk.ioqlock  );
     initialize_lock( &sysblk.dasdcache_lock );
+    initialize_lock( &sysblk.hmcwdt_lock );
+    initialize_lock( &sysblk.ic_history_lock );
 #if defined( _FEATURE_073_TRANSACT_EXEC_FACILITY )
     initialize_lock( &sysblk.rublock );
 #endif
@@ -1367,7 +1448,7 @@ int     rc, maxprio, minprio;
         switch (rc)
         {
           case PROCESS_ARGS_ERROR:
-            display_version(stdout, 0, NULL);
+            display_version(stdout, -1, NULL);
 
             /* Show them our command line arguments */
             arghelp();
@@ -1403,9 +1484,9 @@ int     rc, maxprio, minprio;
     */
 
     /* Always show version right away */
-    display_version(stdout, 0, NULL);
-    display_build_options ( stdout, 0 );
-    display_extpkg_vers   ( stdout, 0 );
+    display_version(stdout, -1, NULL);
+    display_build_options ( stdout, -1 );
+    display_extpkg_vers   ( stdout, -1 );
 
     /* We log these *after* the version number display. */
 
@@ -1546,6 +1627,9 @@ int     rc, maxprio, minprio;
 
     /* Initialize runtime opcode tables */
     init_runtime_opcode_tables();
+
+    /* Initialize command line history */
+    history_init();
 
     /* Initialize the Hercules Dynamic Loader (HDL) */
     rc = hdl_main
@@ -1797,39 +1881,32 @@ int     rc, maxprio, minprio;
         {
             /* No-User-Interface mode without any external GUI... */
 
+#if ! defined(_MSVC_)
+            /* These tests prevent Hercules trying to read from        */
+            /* either the controlling terminal or a "nohup" redirected */
+            /* /dev/null (nohup makes stdin write only ! )             */
+            if (isatty(STDIN_FILENO))
+                WRMSG( HHC01414, "I", "NoUI mode: Skipping tty input" );
+            else if ( ! isatty(STDIN_FILENO) && 
+                     (fcntl(STDIN_FILENO, F_GETFL) & O_ACCMODE) != O_RDONLY)
+                WRMSG( HHC01414, "I", "NoUI mode: No readable stdin" );
+            else
+                /* stdin is actually a file - maybe < /dev/null        */
+                process_script_file( "-", true );
+#else
             process_script_file( "-", true );
+#endif
 
-            /* We come here only if the user did ctl-d on a tty,
-               or we reached EOF on stdin.  No quit command has
-               been issued (yet) since that (via do_shutdown())
-               would not return.  So we issue the quit command
-               here once all CPUs have quiesced, since with no
-               CPUs doing anything and stdin at EOF, there's no
-               longer any reason for us to stick around!
-
-               UNLESS, of course, there were never at any CPUs
-               defined/configured to begin with! (i.e. "NUMCPU 0"
-               was specified, such as would be the case if Hercules
-               was running solely as a Shared Device Server with
-               no guest operating IPLed or running for example).
-
-               In such a case we must continue running in order
-               to continue serving Shared Dasd I/O requests for
-               our Shared Device clients. So we continue running
-               FOREVER. (Yes, *FOREVER!*) We NEVER exit. We can
-               only go away (disappear) when the user wants us to,
-               by either explicitly KILLING the Hercules process
-               itself, or by issuing the 'quit' command via e.g.
-               our own builtin HTTP Server interface.
+            /* "NOUI" mode means there is essentially no normal way
+                to control Hercules (because there is no stdin), so
+                we essentially continue running "forever"... or until
+                such time as the user either issues the "quit" or "exit"
+                command via some other means (such as via our builtin
+                HTTP Server interface for example) or by them forcibly
+                KILLING the Hercules process itself...
             */
-            while (0
-                || sysblk.started_mask  /* CPU(s) still running?     */
-                || !sysblk.config_mask  /* ZERO CPUs configured?     */
-            )
-                USLEEP( 10 * 1000 );    /* Wait on CPU(s) or forever */
-
-            if (sysblk.config_mask)     /* If NUMCPU > 0, then do    */
-                quit_cmd( 0, 0, 0);     /* normal/clean shutdown     */
+            while (1)                   /* Keep running ... */
+                USLEEP( 10 * 1000 );    /* FOREVER! ...     */
         }
     }
 
@@ -1933,7 +2010,7 @@ static int process_args( int argc, char* argv[] )
                 break;
 
             case 'V':
-                display_version(stdout, 0, NULL);
+                display_version(stdout, -1, NULL);
                 arg_error = PROCESS_ARGS_EXIT;
                 break;
 
@@ -1952,14 +2029,14 @@ static int process_args( int argc, char* argv[] )
                         || strcasecmp( optarg, "version" ) == 0
                     )
                     {
-                        display_version( stdout, 0, NULL );
+                        display_version( stdout, -1, NULL );
                         arg_error = PROCESS_ARGS_EXIT;
                     }
                     else if (0
                         || strcasecmp( optarg, "build"   ) == 0
                     )
                     {
-                        display_build_options( stdout, 0 );
+                        display_build_options( stdout, -1 );
                         arg_error = PROCESS_ARGS_EXIT;
                     }
                     else if (0
@@ -1968,9 +2045,9 @@ static int process_args( int argc, char* argv[] )
                         || strcasecmp( optarg, "full" ) == 0
                     )
                     {
-                        display_version      ( stdout, 0, NULL );
-                        display_build_options( stdout, 0 );
-                        display_extpkg_vers  ( stdout, 0 );
+                        display_version      ( stdout, -1, NULL );
+                        display_build_options( stdout, -1 );
+                        display_extpkg_vers  ( stdout, -1 );
                         arg_error = PROCESS_ARGS_EXIT;
                     }
                     else
@@ -1983,7 +2060,7 @@ static int process_args( int argc, char* argv[] )
                 else
                 {
                     /* Show them our command line arguments */
-                    display_version(stdout, 0, NULL);
+                    display_version(stdout, -1, NULL);
                     arghelp();
                     arg_error = PROCESS_ARGS_EXIT;
                 }

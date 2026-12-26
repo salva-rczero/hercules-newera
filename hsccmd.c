@@ -12,7 +12,7 @@
 /*-------------------------------------------------------------------*/
 /* This module implements the various Hercules System Console        */
 /* (i.e. hardware console) commands that the emulator supports.      */
-/* To define a new commmand, add an entry to the "Commands" CMDTAB   */
+/* To define a new command, add an entry to the "Commands" CMDTAB    */
 /* table pointing to the command processing function, and optionally */
 /* add additional help text to the HelpTab HELPTAB. Both tables are  */
 /* near the end of this module.                                      */
@@ -67,6 +67,7 @@ DISABLE_GCC_UNUSED_FUNCTION_WARNING;
 #include "qeth.h"
 #include "cckddasd.h"
 #include "inline.h"
+#include "hmcwdt.h"
 
 //-------------------------------------------------------------------
 //                      ARCH_DEP() code
@@ -1093,9 +1094,9 @@ int rc = 0;
     }
     else
     {
-        display_version      ( stdout, 0, NULL );
-        display_build_options( stdout, 0 );
-        display_extpkg_vers  ( stdout, 0 );
+        display_version      ( stdout, -1, NULL );
+        display_build_options( stdout, -1 );
+        display_extpkg_vers  ( stdout, -1 );
     }
 
     return rc;
@@ -1506,7 +1507,7 @@ static char* check_define_default_automount_dir()
     /* Define default AUTOMOUNT directory if needed */
     if (sysblk.tamdir && sysblk.defdir == NULL)
     {
-        char cwd[ MAX_PATH ];
+        char cwd[ PATH_MAX ];
         TAMDIR *pNewTAMDIR = malloc( sizeof(TAMDIR) );
         if (!pNewTAMDIR)
         {
@@ -1534,7 +1535,7 @@ static char* check_define_default_automount_dir()
 /* Add directory to AUTOMOUNT allowed/disallowed directories list    */
 /*                                                                   */
 /* Input:  tamdir     pointer to work character array of at least    */
-/*                    MAX_PATH size containing an allowed/disallowed */
+/*                    PATH_MAX size containing an allowed/disallowed */
 /*                    directory specification, optionally prefixed   */
 /*                    with the '+' or '-' indicator.                 */
 /*                                                                   */
@@ -1557,38 +1558,38 @@ static char* check_define_default_automount_dir()
 /*-------------------------------------------------------------------*/
 static int add_tamdir( char *tamdir, TAMDIR **ppTAMDIR )
 {
-    char pathname[MAX_PATH];
+    char pathname[PATH_MAX];
     int  rc, rej = 0;
-    char dirwrk[ MAX_PATH ] = {0};
+    char dirwrk[ PATH_MAX ] = {0};
 
     *ppTAMDIR = NULL;
 
     if (*tamdir == '-')
     {
         rej = 1;
-        memmove (tamdir, tamdir+1, MAX_PATH);
+        memmove (tamdir, tamdir+1, PATH_MAX);
     }
     else if (*tamdir == '+')
     {
         rej = 0;
-        memmove (tamdir, tamdir+1, MAX_PATH);
+        memmove (tamdir, tamdir+1, PATH_MAX);
     }
 
     /* Convert tamdir to absolute path ending with a slash */
 
 #if defined( _MSVC_ )
     /* (expand any embedded %var% environment variables) */
-    rc = expand_environ_vars( tamdir, dirwrk, MAX_PATH );
+    rc = expand_environ_vars( tamdir, dirwrk, PATH_MAX );
     if (rc == 0)
-        strlcpy (tamdir, dirwrk, MAX_PATH);
+        strlcpy (tamdir, dirwrk, PATH_MAX);
 #endif
 
     if (!realpath( tamdir, dirwrk ))
         return (1); /* ("unresolvable path") */
-    strlcpy (tamdir, dirwrk, MAX_PATH);
+    strlcpy (tamdir, dirwrk, PATH_MAX);
 
-    hostpath(pathname, tamdir, MAX_PATH);
-    strlcpy (tamdir, pathname, MAX_PATH);
+    hostpath(pathname, tamdir, PATH_MAX);
+    strlcpy (tamdir, pathname, PATH_MAX);
 
     /* Verify that the path is valid */
     if (access( tamdir, R_OK | W_OK ) != 0)
@@ -1597,7 +1598,7 @@ static int add_tamdir( char *tamdir, TAMDIR **ppTAMDIR )
     /* Append trailing path separator if needed */
     rc = (int)strlen( tamdir );
     if (tamdir[rc-1] != *PATH_SEP)
-        strlcat (tamdir, PATH_SEP, MAX_PATH);
+        strlcat (tamdir, PATH_SEP, PATH_MAX);
 
     /* Check for duplicate/conflicting specification */
     for (*ppTAMDIR = sysblk.tamdir;
@@ -1647,7 +1648,7 @@ static int add_tamdir( char *tamdir, TAMDIR **ppTAMDIR )
 /*-------------------------------------------------------------------*/
 int automount_cmd(int argc, char *argv[], char *cmdline)
 {
-char pathname[MAX_PATH];
+char pathname[PATH_MAX];
 int rc;
 
     UNREFERENCED(cmdline);
@@ -1691,7 +1692,7 @@ int rc;
     if ( CMD(argv[1],add,3) || *argv[1] == '+' )
     {
         char *argv2;
-        char tamdir[MAX_PATH+1]; /* +1 for optional '+' or '-' prefix */
+        char tamdir[PATH_MAX+1]; /* +1 for optional '+' or '-' prefix */
         TAMDIR* pTAMDIR = NULL;
 //      int was_empty = (sysblk.tamdir == NULL);
 
@@ -1719,8 +1720,8 @@ int rc;
 
         // Add the requested entry...
 
-        hostpath(pathname, argv2, MAX_PATH);
-        strlcpy (tamdir, pathname, MAX_PATH);
+        hostpath(pathname, argv2, PATH_MAX);
+        strlcpy (tamdir, pathname, PATH_MAX);
 
         rc = add_tamdir( tamdir, &pTAMDIR );
 
@@ -1730,7 +1731,7 @@ int rc;
         {
             default:     /* (oops!) */
             {
-                WRMSG(HHC02218, "E");
+                BREAK_INTO_DEBUGGER(); // (should never occur!)
                 return -1;
             }
 
@@ -1770,7 +1771,7 @@ int rc;
 
                 if (sysblk.defdir == NULL)
                 {
-                    static char cwd[ MAX_PATH ];
+                    static char cwd[ PATH_MAX ];
 
                     VERIFY( getcwd( cwd, sizeof(cwd) ) != NULL );
                     rc = (int)strlen( cwd );
@@ -1805,9 +1806,9 @@ int rc;
     if ( CMD(argv[1],del,3) || *argv[1] == '-')
     {
         char *argv2;
-        char tamdir1[MAX_PATH+1] = {0};     // (resolved path)
-        char tamdir2[MAX_PATH+1] = {0};     // (expanded but unresolved path)
-        char workdir[MAX_PATH+1] = {0};     // (work)
+        char tamdir1[PATH_MAX+1] = {0};     // (resolved path)
+        char tamdir2[PATH_MAX+1] = {0};     // (expanded but unresolved path)
+        char workdir[PATH_MAX+1] = {0};     // (work)
         char *tamdir = tamdir1;             // (-> tamdir2 on retry)
 
         TAMDIR* pPrevTAMDIR = NULL;
@@ -1839,14 +1840,14 @@ int rc;
         // Convert argument to absolute path ending with a slash
 
         STRLCPY( tamdir2, argv2 );
-        if      (tamdir2[0] == '-') memmove (&tamdir2[0], &tamdir2[1], MAX_PATH);
-        else if (tamdir2[0] == '+') memmove (&tamdir2[0], &tamdir2[1], MAX_PATH);
+        if      (tamdir2[0] == '-') memmove (&tamdir2[0], &tamdir2[1], PATH_MAX);
+        else if (tamdir2[0] == '+') memmove (&tamdir2[0], &tamdir2[1], PATH_MAX);
 
 #if defined( _MSVC_ )
         // (expand any embedded %var% environment variables)
-        rc = expand_environ_vars( tamdir2, workdir, MAX_PATH );
+        rc = expand_environ_vars( tamdir2, workdir, PATH_MAX );
         if (rc == 0)
-            strlcpy (tamdir2, workdir, MAX_PATH);
+            strlcpy (tamdir2, workdir, PATH_MAX);
 #endif
 
         if (sysblk.defdir == NULL
@@ -1869,10 +1870,10 @@ int rc;
 
         if (realpath(tamdir1, workdir) != NULL)
         {
-            strlcpy (tamdir1, workdir, MAX_PATH);
+            strlcpy (tamdir1, workdir, PATH_MAX);
             rc = (int)strlen( tamdir1 );
             if (tamdir1[rc-1] != *PATH_SEP)
-                strlcat (tamdir1, PATH_SEP, MAX_PATH);
+                strlcat (tamdir1, PATH_SEP, PATH_MAX);
             tamdir = tamdir1;   // (try tamdir1 first)
         }
         else
@@ -1880,10 +1881,10 @@ int rc;
 
         rc = (int)strlen( tamdir2 );
         if (tamdir2[rc-1] != *PATH_SEP)
-            strlcat (tamdir2, PATH_SEP, MAX_PATH);
+            strlcat (tamdir2, PATH_SEP, PATH_MAX);
 
-        hostpath(pathname, tamdir2, MAX_PATH);
-        strlcpy (tamdir2, pathname, MAX_PATH);
+        hostpath(pathname, tamdir2, PATH_MAX);
+        strlcpy (tamdir2, pathname, PATH_MAX);
 
         // Find entry to be deleted...
 
@@ -1937,7 +1938,7 @@ int rc;
 
                             if (!pCurrTAMDIR)
                             {
-                                static char cwd[ MAX_PATH ] = {0};
+                                static char cwd[ PATH_MAX ] = {0};
 
                                 VERIFY( getcwd( cwd, sizeof(cwd) ) != NULL );
                                 rc = (int)strlen( cwd );
@@ -2825,7 +2826,7 @@ int qeth_cmd( int argc, char *argv[], char *cmdline )
                 // PLEASE KEEP THESE IN ALPHABETICAL ORDER!
                 // PLEASE NOTE THE MINIMUM ABBREVIATIONS!
 
-                // 'Ccw', 'DAta', 'DRopped', 'Expand', 'Interupts',
+                // 'Ccw', 'DAta', 'DRopped', 'Expand', 'Interrupts',
                 // 'Packet', 'Queues', 'SBale', 'SIga', 'Updown',
 
                 // 0xhhhhhhhh hexadecimal value
@@ -3270,7 +3271,7 @@ int sclproot_cmd( int argc, char* argv[], char* cmdline )
     {
         if ((basedir = get_sce_dir()))
         {
-            char buf[ MAX_PATH + 64 ];
+            char buf[ PATH_MAX + 64 ];
             char* p = strchr( basedir, ' ' );
 
             if (!p)
@@ -4509,6 +4510,161 @@ int sysgport_cmd( int argc, char* argv[], char* cmdline )
             }
         }
     }
+
+    return rc;
+}
+
+/*-------------------------------------------------------------------*/
+/* wscnslport command - define WebSocket console port                */
+/*-------------------------------------------------------------------*/
+int wscnslport_cmd( int argc, char* argv[], char* cmdline )
+{
+    static char const* def_port = "6080";
+    bool disabled = false;
+    int rc = 0;
+    int i;
+
+    UNREFERENCED( cmdline );
+    UPPER_ARGV_0( argv );
+
+    if (argc > 2)
+    {
+        // "Invalid number of arguments for %s"
+        WRMSG( HHC01455, "E", argv[0] );
+        rc = -1;
+    }
+    else if (argc == 1) // Display current value
+    {
+        char buf[128];
+
+        if (sysblk.wscnslport && strchr( sysblk.wscnslport, ':' ) == NULL)
+        {
+            MSGBUF( buf, "on port %s", sysblk.wscnslport );
+        }
+        else // (!sysblk.wscnslport || host:port specified)
+        {
+            if (sysblk.wscnslport)
+            {
+                char* serv = NULL;
+                char* host = NULL;
+                char* port = NULL;
+
+                port = strdup( sysblk.wscnslport );
+
+                if ((serv = strchr( port, ':' )))
+                {
+                    *serv++ = '\0';
+
+                    if (*port)
+                        host = port;
+                }
+
+                MSGBUF( buf, "on port %s for host %s", serv, host );
+                free( port );
+            }
+        }
+
+        if (sysblk.wscnslport)
+        {
+            // "%s server %slistening %s"
+            WRMSG( HHC17001, "I", "WebSocket console", "", buf );
+        }
+        else
+        {
+            // "%s server %slistening %s"
+            WRMSG( HHC17001, "I", "WebSocket console", "NOT ", "on any port" );
+        }
+        rc = 0;
+    }
+    else // Set new value
+    {
+        if (str_caseless_eq( argv[1], "NO" ))
+        {
+            disabled = true;
+            rc = 1;
+        }
+        else
+        {
+            char* port;
+            char* host = strdup( argv[1] );
+
+            if ((port = strchr( host, ':' )) == NULL)
+                port = host;
+            else
+                *port++ = '\0';
+
+            for (i=0; i < (int) strlen( port ); i++)
+            {
+                if (!isdigit( (unsigned char)port[i] ))
+                {
+                    // "Invalid value %s specified for %s"
+                    WRMSG( HHC01451, "E", port, argv[0] );
+                    rc = -1;
+                    break;
+                }
+            }
+
+            if (rc != -1)  // (if no parsing error)
+            {
+                i = atoi( port );
+
+                if (i < 0 || i > 65535)
+                {
+                    // "Invalid value %s specified for %s"
+                    WRMSG( HHC01451, "E", port, argv[0] );
+                    rc = -1;
+                }
+                else
+                    rc = 1;
+            }
+
+            free( host );
+        }
+    }
+
+    if (rc != 0) // (new value specified or error)
+    {
+        const char* port = (rc == -1) ? def_port : argv[1];
+
+        if (!disabled && str_eq( port, sysblk.cnslport ))
+        {
+            // "%s cannot be the same as %s"
+            WRMSG( HHC01453, "E", argv[0], "CNSLPORT" );
+            rc = -1;
+        }
+        else if (!disabled && sysblk.sysgport && str_eq( port, sysblk.sysgport ))
+        {
+            // "%s cannot be the same as %s"
+            WRMSG( HHC01453, "E", argv[0], "SYSGPORT" );
+            rc = -1;
+        }
+        else // (disabled || port okay)
+        {
+            free( sysblk.wscnslport );
+            sysblk.wscnslport = NULL;
+
+            if (!disabled && rc == -1)
+            {
+                // "Default port %s being used for %s"
+                WRMSG( HHC01452, "W", def_port, argv[0] );
+                sysblk.wscnslport = strdup( def_port );
+                rc = 1;
+            }
+            else // (disabled || rc != -1)
+            {
+                if (!disabled)
+                    sysblk.wscnslport = strdup( argv[1] );
+
+                // "%-14s set to %s"
+                WRMSG( HHC02204, "I", argv[0],
+                    disabled ? "NO" : sysblk.wscnslport );
+                rc = 0;
+            }
+        }
+    }
+
+    /* Wake the console connection thread so it picks up the new port. */
+    SIGNAL_CONSOLE_THREAD();
 
     return rc;
 }
@@ -6108,7 +6264,7 @@ int devlist_cmd( int argc, char* argv[], char* cmdline )
     // immune from the actual order/sequence of the actual DEVBLK chain.
 
     // Note too that there is no lock to lock access to ALL device blocks
-    // (even though there really SHOULD be). The only lock there is is one
+    // (even though there really SHOULD be). The only lock there is one
     // to lock an individual DEVBLK (which doesn't do us much good here).
 
     if (!(orig_pDevBlkPtrs = malloc( sizeof( DEVBLK* ) * MAX_DEVLIST_DEVICES )))
@@ -7187,7 +7343,14 @@ int      rc;
     /* Set sf- flags in either cckdblk or the cckd extension */
     if (action == '-')
     {
-        if (dev)
+        if (dev && dev->cckd64)
+        {
+            CCKD64_EXT*  cckd = dev->cckd_ext;
+
+            cckd->sfmerge = (flag == 1);
+            cckd->sfforce = (flag == 2);
+        }
+        else if (dev)
         {
             CCKD_EXT*  cckd   = dev->cckd_ext;
 
@@ -7203,7 +7366,13 @@ int      rc;
     /* Set sfk level in either cckdblk or the cckd extension */
     else if (action == 'k')
     {
-        if (dev)
+        if (dev && dev->cckd64)
+        {
+            CCKD64_EXT*  cckd = dev->cckd_ext;
+
+            cckd->sflevel = level;
+        }
+        else if (dev)
         {
             CCKD_EXT*  cckd   = dev->cckd_ext;
 
@@ -7635,6 +7804,159 @@ BYTE     unitstat, code = 0;
 }
 
 /*-------------------------------------------------------------------*/
+/* unmount command - unmount a tape file from a tape drive           */
+/*-------------------------------------------------------------------*/
+DLL_EXPORT int unmount_cmd( int argc, char *argv[], char *cmdline )
+{
+    int     rc, unmount_argc;
+    DEVBLK* dev = NULL;
+    char    unmount_cmdline[ 2 * PATH_MAX ] = {0};
+    char    szdevnum [ 16 ] = {0};
+    char*   unmount_argv[ MAX_ARGS ] = {0};
+    U16     unmount_devnum  =  0;
+    U16     unmount_lcss    =  0;
+
+    // unmount <devn> ===> devinit <devn> *
+
+    UNREFERENCED( cmdline );
+
+    if (argc != 2)
+    {
+        // "Incorrect number of arguments"
+        WRMSG( HHC00231,"E" );
+        return -1;
+    }
+
+    if (strchr( argv[1], ':'))
+        STRLCPY( szdevnum, argv[1] );
+    else
+        MSGBUF( szdevnum, "0:%s", argv[1] );
+
+    if ((rc = parse_single_devnum( szdevnum, &unmount_lcss, &unmount_devnum )) < 0)
+        return -1;    // (message already displayed)
+
+    if (!(dev = find_device_by_devnum( unmount_lcss, unmount_devnum )))
+    {
+        // HHC02200 "%1d:%04X device not found"
+        WRMSG( HHC02200, "E", unmount_lcss, unmount_devnum );
+        return -1;
+    }
+
+    // Build the corresponding "devinit" command...
+    MSGBUF( unmount_cmdline, "devinit %1d:%04X *", unmount_lcss, unmount_devnum );
+
+    parse_args( unmount_cmdline, MAX_ARGS, unmount_argv, &unmount_argc );
+
+    return devinit_cmd( unmount_argc, unmount_argv, unmount_cmdline );
+}
+
+/*-------------------------------------------------------------------*/
+/* mount command - mount a tape file onto a tape drive               */
+/*-------------------------------------------------------------------*/
+DLL_EXPORT int mount_cmd( int argc, char *argv[], char *cmdline )
+{
+    // mount <file> [ON|ONTO] <devn> ===> devinit <devn> <file>
+
+    DEVBLK* dev             =  NULL;
+    int    i, drive_argnum  =  0;
+    U16    mount_devnum     =  0;
+    U16    mount_lcss       =  0;
+    int    mount_argc       =  0;
+    bool   has_blanks       = false;
+
+    char   mount_szdevnum [     PATH_MAX ] = {0};
+    char   mount_tapename [     PATH_MAX ] = {0};
+    char   mount_cmdline  [ 2 * PATH_MAX ] = {0};
+    char*  mount_argv     [     MAX_ARGS ] = {0};
+
+    UNREFERENCED( cmdline );
+
+    // Chcek for correct number of arguments...
+
+    if (argc > 4)
+    {
+        // "Incorrect number of arguments"
+        WRMSG( HHC00231,"E" );
+        return -1;
+    }
+
+    if (argc < 3)
+    {
+        // "Missing argument(s). Type 'help %s' for assistance."
+        WRMSG( HHC02202,"E", argv[0] );
+        return -1;
+    }
+
+    // tape file name...
+    STRLCPY( mount_tapename, argv[1] );
+    has_blanks = strpbrk( mount_tapename, WHITESPACE ) ? true : false;
+
+    if (!sysblk.auto_tape_create) // if not "autoinit", file MUST exist
+    {
+        if (strcmp( mount_tapename, "*" ) != 0) // (unless it's "no tape")
+        {
+            if (access( mount_tapename, F_OK ) != 0) // (does it exist?)
+            {
+                char filename[ PATH_MAX + 2 ] = {0}; // (no, error!)
+                if (!has_blanks)
+                    STRLCPY( filename, mount_tapename );
+                else
+                    MSGBUF( filename, "\"%s\"", mount_tapename );
+
+                // "Tape file %s not found"
+                WRMSG( HHC00230,"E", filename );
+                return -1;
+            }
+        }
+    }
+
+    if (argc == 4) // possible "ON" or "ONTO"?
+    {
+        if (!CMD( argv[ 2 ], ONTO, 2 ))
+        {
+            // "Incorrect number of arguments"
+            WRMSG( HHC00231,"E" );
+            return -1;
+        }
+        drive_argnum = 3; // argnum of tapedrive device number
+    }
+    else
+        drive_argnum = 2; // argnum of tapedrive device number
+
+    // tape drive devnum...
+
+    if (strchr( argv[ drive_argnum ], ':'))  // (LCSS specified?)
+        STRLCPY( mount_szdevnum, argv[ drive_argnum ]);
+    else
+        MSGBUF( mount_szdevnum, "0:%s", argv[ drive_argnum ]);
+
+    if ((i = parse_single_devnum( mount_szdevnum, &mount_lcss, &mount_devnum )) < 0)
+        return -1;    // (message already displayed)
+
+    if (!(dev = find_device_by_devnum( mount_lcss, mount_devnum )))
+    {
+        // HHC02200 "%1d:%04X device not found"
+        WRMSG( HHC02200, "E", mount_lcss, mount_devnum );
+        return -1;
+    }
+
+    // Build the corresponding "devinit" command...
+    MSGBUF( mount_cmdline
+
+        , "devinit %1d:%04X %s%s%s"
+
+        , mount_lcss, mount_devnum
+        , has_blanks ? "\"" : ""
+        , mount_tapename
+        , has_blanks ? "\"" : ""
+    );
+
+    parse_args( mount_cmdline, MAX_ARGS, mount_argv, &mount_argc );
+
+    return devinit_cmd( mount_argc, mount_argv, mount_cmdline );
+}
+
+/*-------------------------------------------------------------------*/
 /* devinit command - assign/open a file for a configured device      */
 /*-------------------------------------------------------------------*/
 DLL_EXPORT int devinit_cmd(int argc, char *argv[], char *cmdline)
@@ -7788,7 +8110,7 @@ REGS *regs;
     U64     total;                      /* Total bytes to be written */
     U64     saved;                      /* Total bytes saved so far  */
     BYTE    c;                          /* (dummy sscanf work area)  */
-    char    pathname[MAX_PATH];         /* fname in host path format */
+    char    pathname[PATH_MAX];         /* fname in host path format */
     time_t  begtime, curtime;           /* progress messages times   */
     char    fmt_mem[8];                 /* #of M/G/etc. saved so far */
 
@@ -9151,7 +9473,7 @@ int herclogo_cmd(int argc,char *argv[], char *cmdline)
                   && strlen(sysblk.hercules_pgmpath) > 0 )
     {
         char altfn[FILENAME_MAX];
-        char pathname[MAX_PATH];
+        char pathname[PATH_MAX];
 
         memset(altfn,0,sizeof(altfn));
 
@@ -9177,6 +9499,7 @@ int sizeof_cmd( int argc, char* argv[], char* cmdline )
 
     // HHC02257 "%s%7d"
 
+    WRMSG( HHC02257, "I", "bool ........... ......", (int) sizeof( bool           ));
     WRMSG( HHC02257, "I", "(unsigned short) ......", (int) sizeof( unsigned short ));
     WRMSG( HHC02257, "I", "(void*) ...............", (int) sizeof( void*          ));
     WRMSG( HHC02257, "I", "(unsigned int) ........", (int) sizeof( unsigned int   ));
@@ -9764,7 +10087,10 @@ int qproc_cmd( int argc, char* argv[], char* cmdline )
             struct rusage  rusage;
             char*          pmsg     = "";
 
-            if (getrusage( (int) sysblk.cputid[i], &rusage ) == 0)
+            // The code below can never work as a "man getrusage" will show.
+            // On Windows "getrusage" does not even exist.
+            // This needs reworking if these statistics are desired.
+            if ( /* getrusage( (int) sysblk.cputid[i], &rusage ) == */ 0)
             {
                 char    kdays[18], udays[18];
 
@@ -9996,6 +10322,798 @@ int cmdlvl_cmd( int argc, char* argv[], char* cmdline )
 
     return 0;
 }
+
+/*-------------------------------------------------------------------*/
+/* hmcwdt -- watchdog timer (diagnose 288) commands:                 */
+/*           hmcwdt cmdsep x | off                                   */
+/*           hmcwdt cmds "..."                                       */
+/*           hmcwdt off | disable                                    */
+/*           hmcwdt on  | enable                                     */
+/*           hmcwdt [status]                                         */
+/*           hmcwdt debug [ on | off]          (for testing only)    */
+/*           hmcwdt $expire                    (for testing only)    */
+/*           hmcwdt $start                     (for testing only)    */
+/*           hmcwdt $stop                      (for testing only)    */
+/*-------------------------------------------------------------------*/
+int hmcwdt_cmd( int argc, char* argv[], char* cmdline )
+{
+    char *cmds          = NULL;
+    char *cmdsep        = NULL;
+
+    UNREFERENCED( cmdline );
+    UPPER_ARGV_0( argv );
+
+    // logmsg( "hmcwdt_cmd: argc=%d\n", argc );
+    // for (int i=0; i < argc; i++)
+    //     logmsg( "hmcwdt_cmd: argv[%d]=%s\n", i, argv[i] );
+
+    // Too many arguments?
+    if (argc > 3)
+    {
+        // "Invalid command usage. Type 'help %s' for assistance."
+        WRMSG( HHC02299, "E", argv[0] );
+        return -1;
+    }
+
+    // any arguments?
+    if (argc == 1)
+    {
+        return hmcwdt_show_status();
+    }
+
+    /* ------------------------------------- */
+    /* parse command based on the 1st option */
+    /* ------------------------------------- */
+    /* ENABLE                                */
+    /* ------------------------------------- */
+    if  ( 0
+          || strcasecmp( argv[1], "ON"   ) == 0
+          || strcasecmp( argv[1], "ENABLE" ) == 0
+        )
+    {
+        /* no option */
+        if ( argc != 2 )
+        {
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+
+        if ( hmcwdt_set_enabled( ) )
+        {
+            // "Watchdog timer: no commands have been defined; can not be enabled"
+            WRMSG( HHC01959, "I", "no commands have been defined; can not be enabled" );
+            return -1;
+        }
+        else
+        {
+            WRMSG( HHC02204 , "I", "HWCWDT", "enabled" );
+            return 0;
+        }
+    }
+
+    /* ------------------------------------- */
+    /* DISABLE                               */
+    /* ------------------------------------- */
+    else if (   0
+                || strcasecmp( argv[1], "OFF"   ) == 0
+                || strcasecmp( argv[1], "DISABLE" ) == 0
+            )
+    {
+        /* no option */
+        if ( argc != 2 )
+        {
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+
+        if ( hmcwdt_set_disabled( ) )
+        {
+            // "Watchdog timer: enabled-active, can not be disabled"
+            WRMSG( HHC01959, "E", "timer is enabled-active, can not be disabled" );
+            return -1;
+        }
+        else
+        {
+            WRMSG( HHC02204 , "I", "HMCWDT", "disabled" );
+            return 0;
+        }
+    }
+
+    /* ------------------------------------- */
+    /* STATUS                                */
+    /* ------------------------------------- */
+    else if ( strcasecmp( argv[1], "STATUS" ) == 0 )
+    {
+        /* no option */
+        if ( argc != 2 )
+        {
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+
+        return hmcwdt_show_status();
+    }
+
+    /* ------------------------------------- */
+    /* CMDSEP                                */
+    /*                                       */
+    /* note: check for 'cmdsep' before 'cmds'*/
+    /* ------------------------------------- */
+    else if ( strcasecmp( argv[1], "CMDSEP" ) == 0)
+    {
+        if (   argc == 2  ||                                         // no character
+             ( argc == 3 && strcasecmp( argv[2], "OFF" ) == 0 )      // explicit: no character
+           )
+        {
+            cmdsep = "\0";
+        }
+
+        else if (argc == 3 && strlen(  argv[2] ) > 1)
+        {
+            // "Invalid argument %s%s"
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+        else
+        {
+            cmdsep = argv[2];
+        }
+
+        hmcwdt_set_cmdsep( cmdsep[0] );
+        WRMSG( HHC02204 , "I", "HMCWDT CMDSEP", cmdsep );
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* CMDS                                  */
+    /* ------------------------------------- */
+    else if (strcasecmp( argv[1], "CMDS" ) == 0)
+    {
+        if (argc == 3)
+        {
+            /* programmer's note: the parser strips of the trailing double quote! */
+            /* in the cmds "..." command    */
+            cmds = argv[2];
+            if (cmds[0] == '\"') cmds++;      /* ignore first quote if there is one */
+        }
+        else
+        {
+            cmds = NULL;  /* set cmds to null if not specified */
+        }
+
+        switch ( hmcwdt_set_cmds( cmds ) )
+        {
+        case  0:            // ok
+            WRMSG( HHC02204 , "I", "HMCWDT CMDS", cmds );
+            return 0;
+
+        case -1:            // ""HMC Watchdog Timer: Error in function %s: %s"
+            WRMSG( HHC01956, "E", "HMCWDT CMDS", "timer is enabled; commands cannot be empty" );
+            return -1;
+
+        case -2:            // "HMC Watchdog Timer: Error in function %s: %s"
+            WRMSG( HHC01956, "E", "HMCWDT CMDS", "timer is enabled; commands cannot be empty" );
+            return -1;
+
+        case -3:            // "HMC Watchdog Timer: Error in function %s: %s"
+            WRMSG( HHC01956, "E", "HMCWDT CMDS", "length of commands is greater than 240 characters" );
+            return -1;
+
+        default:            // "Invalid argument %s%s"
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+    }
+
+    /* ------------------------------------- */
+    /* DEBUG                                 */
+    /* ------------------------------------- */
+    else if ( strcasecmp( argv[1], "DEBUG" ) == 0)
+    {
+        if ( argc == 3 && strcasecmp( argv[2], "OFF" ) == 0 )       // debug off
+
+        {
+           sysblk.hmcwdt_debug = 0;
+        }
+
+        else if ( argc == 3 && strcasecmp( argv[2], "ON" ) == 0 )   // debug on
+
+        {
+           sysblk.hmcwdt_debug = 1;
+        }
+
+        else if (argc == 3 && strlen(  argv[2] ) > 1)
+        {
+            // "Invalid argument %s%s"
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+
+        WRMSG( HHC02204 , "I", "HMCWDT DEBUG", sysblk.hmcwdt_debug ? "ON" : "OFF" );
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* $EXPIRE                               */
+    /* ------------------------------------- */
+    else if ( strcasecmp( argv[1], "$EXPIRE" ) == 0)
+    {
+        int rc = 0;
+        int tmo = HMCWDT_DEFAULT_TIMEOUT;
+
+        /* option: timeout */
+        if ( argc == 3 )
+        {
+            tmo = atoi( argv[2] );
+            if ( tmo < HMCWDT_MIN_INTERVAL )
+            {
+                // "Invalid argument %s%s"
+                WRMSG( HHC02205, "E", argv[2], "" );
+                return -1;
+            }
+        }
+
+        /* Check: is disabled? */
+        /* Check: is enabled-inactive (not yet running)? */
+        if  ( HMCWDT_IS_DISABLED ||
+              HMCWDT_IS_ENABLED_INACTIVE
+            )
+        {
+            WRMSG( HHC01957, "W", "expire", HMCWDT_STATE_STR );
+            return -1;
+        }
+
+        rc = hmcwdt_test_expire( tmo );
+        if ( rc != 0 )
+        {
+            WRMSG( HHC01955, "E", "HMCWDT_test_expire failed, rc", rc );
+            return -1;
+        }
+
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* $START                                */
+    /* ------------------------------------- */
+    else if ( strcasecmp( argv[1], "$START" ) == 0)
+    {
+        int tmo = HMCWDT_DEFAULT_TIMEOUT;
+
+        /* option: timeout */
+        if ( argc == 3 )
+        {
+            tmo = atoi( argv[2] );
+            if ( tmo < HMCWDT_MIN_INTERVAL )
+            {
+                // "Invalid argument %s%s"
+                WRMSG( HHC02205, "E", argv[2], "" );
+                return -1;
+            }
+        }
+
+        /* Check: is disabled? */
+        /* Check: is enabled-active (already running)? */
+        if  ( HMCWDT_IS_DISABLED ||
+              HMCWDT_IS_ENABLED_ACTIVE
+            )
+        {
+            WRMSG( HHC01957, "W", "start", HMCWDT_STATE_STR );
+            return -1;
+        }
+
+        /* initialize timer */
+        if ( hmcwdt_diag288_open( tmo ) != 0)
+            {
+
+            // "Watchdog timer: enabled-active, can not be disabled"
+            WRMSG( HHC01959, "E", "HMCWDT: failed to initialize" );
+            return -1;
+        }
+
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* $STOP                                 */
+    /* ------`------------------------------- */
+    else if ( strcasecmp( argv[1], "$STOP" ) == 0)
+    {
+        /* no option */
+        if ( argc != 2 )
+        {
+            // "Invalid argument %s%s"
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+
+        /* Check: is disabled? */
+        /* Check: is enabled-inactive (not yet running)? */
+        if  ( HMCWDT_IS_DISABLED ||
+              HMCWDT_IS_ENABLED_INACTIVE
+            )
+        {
+            WRMSG( HHC01957, "W", "stop", HMCWDT_STATE_STR );
+            return -1;
+        }
+
+        /* stop timer */
+        if ( hmcwdt_diag288_close( HMCWDT_DEFAULT_TIMEOUT ) != 0)
+        {
+            WRMSG( HHC01959, "E", "watchdog timer failed to stop" );
+            return -1;
+        }
+
+        return 0;
+    }
+
+    else
+    {
+        // "Invalid argument %s%s"
+        WRMSG( HHC02205, "E", argv[1], "" );
+        return -1;
+    }
+}
+
+/*------------------------------------------------------------------------------*/
+/* mips -- Mips / SIOs rates: current, avarage, peak                            */
+/*------------------------------------------------------------------------------*/
+/* Format:                                                                      */
+/*     mips [enable | on]   | [disable | off]  | [reset] |                      */
+/*          [average [nn] ] | [interval [nn] ] |                                */
+/*          [panel [ [enable | on] | [disable | off] ]                          */
+/*                                                                              */
+/* <null>    will display the current MIPS / SIOs rates, current                */
+/*           average MIPS / SIOs rate over the last nn seconds, the             */
+/*           peak MIPS / SIOs rate and the peak average rates.                  */
+/*                                                                              */
+/* reset     will reset the peak and peak average MIPS and SIOs rates.          */
+/*                                                                              */
+/* average   will display the "average over" time period in seconds.            */
+/*                                                                              */
+/* average nn will change the "average over" time period to nn seconds.         */
+/*            The default is "IC_HISTORY_AVG_OVER" (15) seconds.                */
+/*            The maximum is "IC_HISTORY_SIZE" (900) seconds.                   */
+/*            The peak averge MIPS / SIOs rates will be reset.                  */
+/*                                                                              */
+/* interval   will display the "interval" time period in microseconds used      */
+/*            to check whether instruction and SIO counts should be             */
+/*            collected. The default is 500 microseconds.                       */
+/*                                                                              */
+/* interval nn   will change the "interval time period to nn microseconds       */
+/*            The minimum is 25 microseconds and the maximum is 250000          */
+/*            microseconds (0.25 seconds).                                      */
+/*                                                                              */
+/* panel      will display the "panel" status: enabled or disabled.             */
+/*                                                                              */
+/* panel enable                                                                 */
+/* panel on   will change the panel to display the current MIPS and SIO         */
+/*            rates calculated using instruction and SIO count history.         */
+/*                                                                              */
+/* panel disable                                                                */
+/* panel off  will change the panel to display the standard MIPS and SIO        */
+/*            rates calculated by the timer thread. The default is disabled.    */
+/*                                                                              */
+/*------------------------------------------------------------------------------*/
+/*                                                                              */
+/* Note: MIPS rate is calculated on total instruction / SIO counts observed     */
+/*       over a 'host' second. A 900 second history is maintained to            */
+/*       calculate average MIPS rates. This MIPS rate is different from the     */
+/*       MIPS reported by "maxrates" command which uses the emulated ETOD       */
+/*                                                                              */
+/*------------------------------------------------------------------------------*/
+int mips_cmd(int argc, char *argv[],char *cmdline)
+{
+    char buf[1024];
+
+    UPPER_ARGV_0( argv );
+
+    UNREFERENCED(cmdline);
+
+    // Too many arguments?
+    if (argc > 3)
+    {
+        // "Invalid command usage. Type 'help %s' for assistance."
+        WRMSG( HHC02299, "E", argv[0] );
+        return -1;
+    }
+
+    // any arguments?
+    if (argc == 1)
+    {
+        if (!sysblk.ic_history_enabled)
+        {
+            MSGBUF( buf, "mips: disabled\tpanel: %s",
+                        (sysblk.ic_history_panel_enabled) ? "enabled" : "disabled");
+            WRMSG(HHC02295, "I", buf);
+            return -1;
+        }
+
+        /* display observations */
+        OBTAIN_IC_HISTORY_LOCK( );
+        {
+            if ( sysblk.ic_history_avg_time != 0 )
+            {
+                // averages have been calculated
+                MSGBUF( buf, "Observed MIPS and SIOs rates:"
+                            "\n    Current MIPS rate:     %8.2f\t\t     SIOs rate:    %8.2f"
+                            "\n    Peak    MIPS rate:     %8.2f\t\tPeak SIOs rate:    %8.2f\n"
+                            "\n    Current MIPS Average:  %8.2f\t\t     SIOs average: %8.2f\t(over last %2"PRIu64" seconds)"
+                            "\n    Peak    MIPS Average:  %8.2f\t\tPeak SIOs average: %8.2f",
+                            sysblk.ic_history_current_mips,
+                            sysblk.ic_history_current_sios,
+                            sysblk.ic_history_peak_mips,
+                            sysblk.ic_history_peak_sios,
+
+                            sysblk.ic_history_current_avg_mips,
+                            sysblk.ic_history_current_avg_sios,
+                            sysblk.ic_history_avg_time / 1000000,
+                            sysblk.ic_history_peak_avg_mips,
+                            sysblk.ic_history_peak_avg_sios
+                    );
+            }
+            else
+            {
+                // no averages have been calculated
+                MSGBUF( buf, "Observed MIPS and SIOs rates:"
+                            "\n    Current MIPS rate:     %8.2f\t\t     SIOs rate:    %8.2f"
+                            "\n    Peak    MIPS rate:     %8.2f\t\tPeak SIOs rate:    %8.2f\n",
+                            sysblk.ic_history_current_mips,
+                            sysblk.ic_history_current_sios,
+                            sysblk.ic_history_peak_mips,
+                            sysblk.ic_history_peak_sios
+                    );
+            }
+        }
+        RELEASE_IC_HISTORY_LOCK( );
+
+        WRMSG(HHC02295, "I", buf);
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* parse command based on the 1st option */
+    /* ------------------------------------- */
+    /* ENABLE | ON                           */
+    /* ------------------------------------- */
+    if  (   0                           ||
+            CMD( argv[1], enable, 3 )   ||
+            CMD( argv[1], on, 2 )
+        )
+    {
+        /* already enabled */
+        if (sysblk.ic_history_enabled)
+        {
+            WRMSG(HHC02295, "I", "mips: enabled");
+            return 0;
+        }
+
+        /* If no CPUs are available... */
+        if (!sysblk.hicpu)
+        {
+            WRMSG(HHC02295, "I", "mips: disabled. No CPUs are available");
+            return -1;
+        }
+
+        /* start the Instruction Counter Historty thread */
+        OBTAIN_IC_HISTORY_LOCK( );
+            {
+            int rc;
+
+            /* Clear ic_history fields */
+            sysblk.ic_history_empty = true;
+            sysblk.ic_history_next = 0;
+            sysblk.ic_history_avg_time = 0;
+
+            // Clear mips rates
+            sysblk.ic_history_peak_mips = 0.0;
+            sysblk.ic_history_current_mips = 0.0;
+            sysblk.ic_history_peak_avg_mips = 0.0;
+            sysblk.ic_history_current_avg_mips = 0.0;
+
+            // Clear sios rates
+            sysblk.ic_history_peak_sios = 0.0;
+            sysblk.ic_history_current_sios = 0.0;
+            sysblk.ic_history_peak_avg_sios = 0.0;
+            sysblk.ic_history_current_avg_sios = 0.0;
+
+            /* history instruction count thread */
+            rc = create_thread( &sysblk.ic_history_tid, DETACHED,
+                ic_history_thread, NULL, IC_HISTORY_THREAD_NAME );
+            if (rc)
+            {
+                // "Error in function create_thread(): %s"
+                WRMSG( HHC00102, "E", strerror( rc ));
+                RELEASE_IC_HISTORY_LOCK( );
+                return 0;
+            }
+            else
+            {
+                WRMSG(HHC02295, "I", "mips: enabled");
+            }
+        }
+        RELEASE_IC_HISTORY_LOCK( );
+
+        USLEEP( 100000 );   // give the thread a chance to start
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* DISABLE | OFF                         */
+    /* ------------------------------------- */
+    if  (   0                           ||
+            CMD( argv[1], disable, 3 )   ||
+            CMD( argv[1], off, 2 )
+        )
+    {
+        OBTAIN_IC_HISTORY_LOCK( );
+        {
+            sysblk.ic_history_enabled = false;
+            sysblk.ic_history_panel_enabled = false;
+        }
+        RELEASE_IC_HISTORY_LOCK( );
+
+        WRMSG(HHC02295, "I", "mips: disabled");
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* interval nn                           */
+    /* ------------------------------------- */
+    if  ( CMD( argv[1], interval, 3 ) )
+    {
+        U32 new_interval = 0;
+
+        /* no option */
+        if ( argc == 2 )
+        {
+            MSGBUF( buf, "mips interval: %d microseconds",
+                  (sysblk.ic_history_interval == 0) ? IC_HISTORY_THREAD_INT : sysblk.ic_history_interval);
+            WRMSG(HHC02295, "I", buf);
+            return 0;
+        }
+
+        /* option: nn */
+        if ( argc == 3 )
+        {
+            new_interval = atoi( argv[2] );
+            if ( new_interval == 0 )
+            {
+                // "Invalid argument %s%s"
+                WRMSG( HHC02205, "E", argv[2], "");
+                return -1;
+            }
+
+            if ( new_interval < IC_HISTORY_THREAD_INT_MIN || new_interval > IC_HISTORY_THREAD_INT_MAX )
+            {
+                MSGBUF( buf, ". Interval: '%d' is not between %d and %d microseconds.",
+                                 new_interval, IC_HISTORY_THREAD_INT_MIN, IC_HISTORY_THREAD_INT_MAX );
+
+                // "Invalid argument %s%s"
+                WRMSG( HHC02205, "E", argv[2], buf );
+                return -1;
+            }
+
+            OBTAIN_IC_HISTORY_LOCK( );
+            {
+                sysblk.ic_history_interval = new_interval;
+            }
+            RELEASE_IC_HISTORY_LOCK( );
+
+        }
+
+        MSGBUF( buf, "mips interval: %d microseconds", sysblk.ic_history_interval );
+        WRMSG(HHC02295, "I", buf);
+        return 0;
+    }
+
+    /* ----------------------------------------- */
+    /* panel [ [enable | on] | [disable | off] ] */
+    /* ----------------------------------------- */
+    if  ( CMD( argv[1], panel, 3 ) )
+    {
+        /* mips not enabled */
+        if (!sysblk.ic_history_enabled)
+        {
+            MSGBUF( buf, "mips: disabled\tpanel: %s",
+                        (sysblk.ic_history_panel_enabled) ? "enabled" : "disabled");
+            WRMSG(HHC02295, "I", buf);
+            return -1;
+        }
+
+        /* no option */
+        if ( argc == 2 )
+        {
+            MSGBUF( buf, "mips panel: %s",
+                  (sysblk.ic_history_panel_enabled) ? "enabled" : "disabled");
+            WRMSG(HHC02295, "I", buf);
+            return 0;
+        }
+
+        /* option: [enable | on] | [disable | off] */
+        if ( argc == 3 )
+        {
+            if ( 0                          ||
+                 CMD( argv[2], on, 2 )      ||
+                 CMD( argv[2], enable, 3 )
+               )
+            {
+                OBTAIN_IC_HISTORY_LOCK( );
+                {
+                    sysblk.ic_history_panel_enabled = true;
+                }
+                RELEASE_IC_HISTORY_LOCK( );
+            }
+
+            else if ( 0                             ||
+                      CMD( argv[2], off, 3 )        ||
+                      CMD( argv[2], disable, 3 )
+                    )
+            {
+                OBTAIN_IC_HISTORY_LOCK( );
+                {
+                    sysblk.ic_history_panel_enabled = false;
+                }
+                RELEASE_IC_HISTORY_LOCK( );
+            }
+
+            else
+            {
+                // "Invalid argument %s%s"
+                WRMSG( HHC02205, "E", argv[2], "" );
+                return -1;
+            }
+        }
+
+        MSGBUF( buf, "mips panel: %s",
+                (sysblk.ic_history_panel_enabled) ? "enabled" : "disabled");
+        WRMSG(HHC02295, "I", buf);
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* RESET                                 */
+    /* ------------------------------------- */
+    if  ( CMD( argv[1], reset, 3 ))
+    {
+        /* no option */
+        if ( argc != 2 )
+        {
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+
+        OBTAIN_IC_HISTORY_LOCK( );
+        {
+            sysblk.ic_history_peak_mips = 0.0;
+            sysblk.ic_history_peak_sios = 0.0;
+            sysblk.ic_history_peak_avg_mips = 0.0;
+            sysblk.ic_history_peak_avg_sios = 0.0;
+        }
+        RELEASE_IC_HISTORY_LOCK( );
+
+        WRMSG(HHC02295, "I", "Peak and Peak Average rates have been reset.");
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* AVERAGE                               */
+    /* ------------------------------------- */
+    if ( CMD( argv[1], average, 3 ))
+    {
+        int avg_over = 0;
+
+        /* no option */
+        if ( argc == 2 )
+        {
+            MSGBUF( buf,  "Average over %d seconds.",
+                  ( sysblk.ic_history_avg_over == 0 ) ? IC_HISTORY_AVG_OVER : sysblk.ic_history_avg_over -1 );
+            WRMSG(HHC02295, "I", buf);
+            return 0;
+        }
+
+        /* option: nn */
+        if ( argc == 3 )
+        {
+            avg_over = atoi( argv[2] );
+            if ( avg_over == 0 )
+            {
+                // "Invalid argument %s%s"
+                WRMSG( HHC02205, "E", argv[2], "");
+                return -1;
+            }
+
+            if ( avg_over <= 1 || avg_over > IC_HISTORY_SIZE )
+            {
+                MSGBUF( buf, ". Average '%d' is not between 2 and %d seconds.", avg_over, IC_HISTORY_SIZE );
+                // "Invalid argument %s%s"
+                WRMSG( HHC02205, "E", argv[2], buf );
+                return -1;
+            }
+            OBTAIN_IC_HISTORY_LOCK( );
+            {
+                // set average over period
+                sysblk.ic_history_avg_over = avg_over +1;  //+1 for current second
+                sysblk.ic_history_peak_avg_mips = 0.0;
+                sysblk.ic_history_peak_avg_sios = 0.0;
+            }
+            RELEASE_IC_HISTORY_LOCK( );
+
+            MSGBUF( buf, "Average over %d seconds. Peak Average rates have been reset.", avg_over );
+            WRMSG(HHC02295, "I", buf);
+            return 0;
+        }
+
+        MSGBUF( buf, "Average over %d seconds.", sysblk.ic_history_avg_over -1 );
+        WRMSG(HHC02295, "I", buf);
+        return 0;
+    }
+
+    /* ------------------------------------- */
+    /* $debug                                */
+    /* ------------------------------------- */
+    if  ( CMD( argv[1], $debug, 4 ))
+    {
+        /* no option */
+        if ( argc != 2 )
+        {
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+
+        OBTAIN_IC_HISTORY_LOCK( );
+        {
+            U64 last_period      = 0;
+            U64 last_period_ic   = 0;
+            U64 last_period_sios = 0;
+            U64 last_period_time = 0;
+            if (sysblk.pic_sio_history != NULL)
+            {
+                last_period      = PRIOR_IC_HISTORY( sysblk.ic_history_next ).time      - PRIOR_PRIOR_IC_HISTORY( sysblk.ic_history_next ).time;
+                last_period_ic   = PRIOR_IC_HISTORY( sysblk.ic_history_next ).instcount - PRIOR_PRIOR_IC_HISTORY( sysblk.ic_history_next ).instcount;
+                last_period_sios = PRIOR_IC_HISTORY( sysblk.ic_history_next ).sioscount - PRIOR_PRIOR_IC_HISTORY( sysblk.ic_history_next ).sioscount;
+                last_period_time = PRIOR_IC_HISTORY( sysblk.ic_history_next ).time;
+            }
+            MSGBUF( buf, "debug: MIPS fields:"
+                        "\n    ic_history_enabled:          %d"
+                        "\n    ic_history_panel_enabled:    %d"
+                        "\n    ic_history_empty:            %d"
+                        "\n    ic_history_interval:         %d"
+                        "\n    ic_history_avg_over:         %d"
+                        "\n    IC_history_next:             %d"
+                        "\n    ic_history_avg_time:         %"PRIu64""
+                        "\n    ic_history_last_period:      %"PRIu64""
+                        "\n    ic_history_last_period_ic:   %"PRIu64""
+                        "\n    ic_history_last_period_sios: %"PRIu64""
+                        "\n    ic_history_last_period_time: %"PRIu64""
+                        "\n    instcount:                   %"PRIu64""
+                        "\n    sioscount:                   %"PRIu64"",
+                        sysblk.ic_history_enabled,
+                        sysblk.ic_history_panel_enabled,
+                        sysblk.ic_history_empty,
+                        sysblk.ic_history_interval,
+                        sysblk.ic_history_avg_over,
+                        sysblk.ic_history_next,
+                        sysblk.ic_history_avg_time,
+                        last_period,
+                        last_period_ic,
+                        last_period_sios,
+                        last_period_time,
+                        sysblk_instcount(),
+                        sysblk.sioscount
+                );
+        }
+        RELEASE_IC_HISTORY_LOCK( );
+
+        WRMSG(HHC02295, "I", buf);
+        return 0;
+    }
+
+    // "Invalid argument %s%s"
+    WRMSG( HHC02205, "E", argv[1], "" );
+    return -1;
+}
+
 
 /* HSCCMD.C End-of-text */
 

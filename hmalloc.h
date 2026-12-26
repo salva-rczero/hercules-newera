@@ -43,7 +43,9 @@
 
 #if !defined(CACHE_ALIGN)
 
-    #if defined(_MSC_VER) || defined(_MSVC_)
+    #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+        #define __ALIGN(_n)     _Alignas(_n)
+    #elif defined(_MSC_VER) || defined(_MSVC_)
         #define __ALIGN(_n)     __declspec(align(_n))
     #else
         #define __ALIGN(_n)     __attribute__ ((aligned(_n)))
@@ -71,7 +73,7 @@
 #endif /* CACHE_ALIGN */
 
 /*-------------------------------------------------------------------*/
-/* Struture definition for block headers                             */
+/* Structure definition for block headers                            */
 /*                                                                   */
 /* Note: Intentionally defined as a macro for inclusion              */
 /*       within blocks without adding another naming layer.          */

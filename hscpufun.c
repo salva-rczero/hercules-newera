@@ -284,6 +284,7 @@ static int reset_cmd( int ac, char* av[], char* cmdline, bool clear )
     UNREFERENCED( av );
     UNREFERENCED( cmdline );
 
+    obtain_lock( &sysblk.sigplock );
     OBTAIN_INTLOCK( NULL );
     {
         /* Note: there's no need to check if the CPUs are stopped.
@@ -295,6 +296,7 @@ static int reset_cmd( int ac, char* av[], char* cmdline, bool clear )
         rc = system_reset( sysblk.arch_mode, clear, ipl, sysblk.pcpu );
     }
     RELEASE_INTLOCK( NULL );
+    release_lock( &sysblk.sigplock );
 
     return rc;
 }
@@ -689,6 +691,58 @@ int ext_cmd(int argc, char *argv[], char *cmdline)
 }
 
 /*-------------------------------------------------------------------*/
+/* syncspin - display or set how long CPUs spin to synchronize       */
+/*-------------------------------------------------------------------*/
+int syncspin_cmd( int argc, char *argv[], char *cmdline )
+{
+    char buf[25];
+    UNREFERENCED( cmdline );
+
+    UPPER_ARGV_0( argv );
+
+    if (argc > 2)
+    {
+        // "Invalid command usage. Type 'help %s' for assistance."
+        WRMSG( HHC02299, "E", argv[0] );
+        return -1;
+    }
+
+    if (argc == 2)  /* Define a new value? */
+    {
+        int spins = 0; BYTE c;
+
+        if (0
+            || sscanf( argv[1], "%d%c", &spins, &c ) != 1
+            || spins < 0
+            || spins > MAX_SYNC_SPINS
+        )
+        {
+            // "Invalid argument %s%s"
+            WRMSG( HHC02205, "E", argv[1], ": must be n where 0 <= n <= "
+                QSTR( MAX_SYNC_SPINS ));
+            return -1;
+        }
+
+        sysblk.sync_spins = spins;
+
+        if (MLVL( VERBOSE ))
+        {
+            MSGBUF( buf, "%d", sysblk.sync_spins );
+            // "%-14s set to %s"
+            WRMSG( HHC02204, "I", argv[0], buf );
+        }
+    }
+    else
+    {
+        MSGBUF( buf, "%d", sysblk.sync_spins );
+        // "%-14s: %s"
+        WRMSG( HHC02203, "I", argv[0], buf );
+    }
+
+    return 0;
+}
+
+/*-------------------------------------------------------------------*/
 /* timerint - display or set the timer interval                      */
 /*-------------------------------------------------------------------*/
 int timerint_cmd( int argc, char *argv[], char *cmdline )
@@ -895,7 +949,7 @@ int rc = 0;
 #endif
         if (regs->arch_mode == ARCH_370_IDX)
         {
-            itimer = INT_TIMER(regs);
+            itimer = INTERVAL_TIMER(regs);
         /* The interval timer counts 76800 per second, or one every
            13.0208 microseconds. */
             MSGBUF(itimer_formatted,"%02u:%02u:%02u.%06u",
