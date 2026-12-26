@@ -4233,7 +4233,7 @@ U64     mask;
     RRR(inst, regs, r1, r2, r3);
 
     mask = regs->GR_G(r3);
-    regs->GR_G(r1) = mask ? _pext_u64(regs->GR_G(r2), mask) << (64 - __popcnt64(mask)) : 0;
+    regs->GR_G(r1) = mask ? _pext_u64(regs->GR_G(r2), mask) << (64 - _mm_popcnt_u64(mask)) : 0;
 
 }
 
