@@ -6839,6 +6839,16 @@ S64     dreg;                           /* Double word workarea      */
         longjmp( regs->progjmp, SIE_INTERCEPT_INST );
 #endif
 
+    /* Usual case: neither negative nor pending, so there's nothing to
+       change, and no need to serialize with all of the other CPUs */
+    dreg = get_cpu_timer( regs );
+
+    if (likely( dreg >= 0 && !IS_IC_PTIMER( regs )))
+    {
+        ARCH_DEP( vstore8 )( dreg, effective_addr2, b2, regs );
+        return;
+    }
+
     OBTAIN_INTLOCK( regs );
     {
         /* Save the CPU timer value */

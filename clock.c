@@ -137,6 +137,41 @@ int    default_yroffset = 0;
 int    default_tzoffset = 0;
 
 /*-------------------------------------------------------------------*/
+/* TOD lock: held for a few nanoseconds by every STCK, STCKF, STPT,  */
+/* etc, so a full LOCK would cost far more than the work it protects */
+/*-------------------------------------------------------------------*/
+static struct
+{
+    ALIGN_64  volatile U32  held;
+    ALIGN_64  BYTE          pad;
+}
+tod_spin;
+
+static INLINE void OBTAIN_TODLOCK()
+{
+    int spins = 0;
+    for (;;)
+    {
+        U32 old = 0;
+        if (!tod_spin.held && cmpxchg4( &old, 1, &tod_spin.held ) == 0)
+            return;
+        if (++spins < 2000)
+            CPU_RELAX();
+        else
+        {
+            spins = 0;              /* (owner was probably preempted) */
+            sched_yield();
+        }
+    }
+}
+
+static INLINE void RELEASE_TODLOCK()
+{
+    U32 old = 1;
+    cmpxchg4( &old, 0, &tod_spin.held );
+}
+
+/*-------------------------------------------------------------------*/
 /*                  Function forward references                      */
 /*-------------------------------------------------------------------*/
 
@@ -337,7 +372,7 @@ void ARCH_DEP(query_steering_information) (REGS *regs)
 {
 PTFFQSI qsi;
 
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         STORE_DW( qsi.physclk,   universal_clock() << 8);
 
@@ -351,7 +386,7 @@ PTFFQSI qsi;
         STORE_FW( qsi.newfsr,    episode_new.fine_s_rate );
         STORE_FW( qsi.newgsr,    episode_new.gross_s_rate );
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 
     ARCH_DEP(vstorec) (&qsi, sizeof(qsi)-1, regs->GR(1) & ADDRESS_MAXWRAP(regs), 1, regs);
 }
@@ -385,11 +420,11 @@ void ARCH_DEP(query_tod_offset) (REGS *regs)
 {
 PTFFQTO qto;
 
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         build_qto_locked( &qto, regs );
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 
     ARCH_DEP(vstorec) (&qto, sizeof(qto)-1, regs->GR(1) & ADDRESS_MAXWRAP(regs), 1, regs);
 }
@@ -410,12 +445,12 @@ void ARCH_DEP( query_tod_offset_user )( REGS* regs )
     }
     qtou;
 
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         build_qto_locked( &qtou.qto, regs );
         STORE_DW( qtou.tod_user_specified_epoch_difference, 0 );
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 
     ARCH_DEP( vstorec )( &qtou, sizeof( qtou )-1, regs->GR(1) & ADDRESS_MAXWRAP( regs ), 1, regs );
 }
@@ -688,18 +723,29 @@ TOD hw_clock_locked()
     return hw_adjust( universal_clock() );
 }
 
+/* Same, with the host clock already read before obtaining the lock: */
+/* if another CPU was faster, hw_adjust still ensures a unique value */
+static INLINE
+TOD hw_clock_locked_at( const ETOD* now )
+{
+    universal_tod = *now;
+    return hw_adjust( universal_tod.high );
+}
+
 /*-------------------------------------------------------------------*/
 
 TOD hw_clock()
 {
     register TOD  temp_tod;
+    ETOD now;
 
-    obtain_lock( &sysblk.todlock );
+    host_ETOD( &now );
+    OBTAIN_TODLOCK();
     {
         /* Get time of day (GMT); adjust speed and ensure uniqueness */
-        temp_tod = hw_clock_locked();
+        temp_tod = hw_clock_locked_at( &now );
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 
     return temp_tod;
 }
@@ -713,7 +759,7 @@ TOD hw_clock()
 
 void set_tod_steering( const double steering )
 {
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         /* Get current offset between hw_adjust and universal TOD value  */
         hw_offset = hw_clock_locked() - universal_tod.high;
@@ -721,7 +767,7 @@ void set_tod_steering( const double steering )
         hw_episode = hw_tod.high;
         hw_steering = steering;
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 }
 
 
@@ -792,12 +838,12 @@ double get_tod_steering()
 
 void set_tod_epoch( const S64 epoch )
 {
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         csr_reset();
         tod_epoch = epoch;
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 
     set_tod_epoch_all( tod_epoch );
 }
@@ -806,12 +852,12 @@ void set_tod_epoch( const S64 epoch )
 
 void adjust_tod_epoch( const S64 adjustment )
 {
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         csr_reset();
         tod_epoch += adjustment;
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 
     set_tod_epoch_all( tod_epoch );
 }
@@ -835,12 +881,12 @@ S64 get_tod_epoch()
 static
 void set_gross_steering_rate( const S32 gsr )
 {
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         prepare_new_episode();
         episode_new.gross_s_rate = gsr;
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 }
 
 /*-------------------------------------------------------------------*/
@@ -848,12 +894,12 @@ void set_gross_steering_rate( const S32 gsr )
 static
 void set_fine_steering_rate( const S32 fsr )
 {
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         prepare_new_episode();
         episode_new.fine_s_rate = fsr;
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 }
 
 /*-------------------------------------------------------------------*/
@@ -861,12 +907,12 @@ void set_fine_steering_rate( const S32 fsr )
 static
 void set_tod_offset( const S64 offset )
 {
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         prepare_new_episode();
         episode_new.base_offset = offset;
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 }
 
 /*-------------------------------------------------------------------*/
@@ -874,12 +920,12 @@ void set_tod_offset( const S64 offset )
 static
 void adjust_tod_offset( const S64 offset )
 {
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         prepare_new_episode();
         episode_new.base_offset = episode_old.base_offset + offset;
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 }
 
 /*-------------------------------------------------------------------*/
@@ -964,9 +1010,12 @@ TOD etod_clock( REGS* regs, ETOD* ETOD, ETOD_format format )
 
     do
     {
-        obtain_lock(&sysblk.todlock);
+        struct ETOD now;
 
-        high = hw_clock_locked();
+        host_ETOD( &now );
+        OBTAIN_TODLOCK();
+
+        high = hw_clock_locked_at( &now );
         low  = hw_tod.low;
 
         /* If we are in the old episode, and the new episode has arrived
@@ -1045,7 +1094,7 @@ TOD etod_clock( REGS* regs, ETOD* ETOD, ETOD_format format )
             ETOD->low  = low;
         }
 
-        release_lock(&sysblk.todlock);
+        RELEASE_TODLOCK();
 
     } while (!swapped);
 
@@ -1237,7 +1286,7 @@ TOD update_tod_clock()
 {
     TOD new_clock;
 
-    obtain_lock( &sysblk.todlock );
+    OBTAIN_TODLOCK();
     {
         new_clock = hw_clock_locked();
 
@@ -1251,7 +1300,7 @@ TOD update_tod_clock()
         tod_value.high = new_clock;
         tod_value.low  = hw_tod.low;
     }
-    release_lock( &sysblk.todlock );
+    RELEASE_TODLOCK();
 
     /* Update the timers and check if either a clock related event has
        become pending */

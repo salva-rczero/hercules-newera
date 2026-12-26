@@ -471,17 +471,35 @@ static HTHREAD* hthread_find_HTHREAD( TID tid )
 }
 
 /*-------------------------------------------------------------------*/
+/* The current thread's own HTHREAD entry                            */
+/*-------------------------------------------------------------------*/
+/* It exists until the thread itself removes it when it exits, so it */
+/* only has to be searched for (with the threads list locked) once.  */
+/*-------------------------------------------------------------------*/
+static THREAD_LOCAL HTHREAD* my_HTHREAD = NULL;
+
+static HTHREAD* hthread_self_HTHREAD()
+{
+    if (!my_HTHREAD)
+        my_HTHREAD = hthread_find_HTHREAD( hthread_self() );
+    return my_HTHREAD;
+}
+
+/*-------------------------------------------------------------------*/
 /* Remember that a thread is waiting to obtain a given lock          */
+/*-------------------------------------------------------------------*/
+/* PROGRAMMING NOTE: only called when the lock is busy. This used to */
+/* be done for every obtain_lock, locking the threads list twice, so */
+/* that ALL locks, even unrelated ones, were serialized by it.       */
 /*-------------------------------------------------------------------*/
 static void hthread_obtaining_lock( LOCK* plk, const char* loc )
 {
     HTHREAD* ht;
-    if (!(ht = hthread_find_HTHREAD( hthread_self() )))
+    if (!(ht = hthread_self_HTHREAD()))
         return;
-    ht->ht_ob_lock = plk;
-    free( ht->ht_ob_where );
-    ht->ht_ob_where = strdup( loc );
+    ht->ht_ob_where = loc;
     gettimeofday( &ht->ht_ob_time, NULL );
+    ht->ht_ob_lock = plk;
 }
 
 /*-------------------------------------------------------------------*/
@@ -490,7 +508,7 @@ static void hthread_obtaining_lock( LOCK* plk, const char* loc )
 static void hthread_lock_obtained()
 {
     HTHREAD* ht;
-    if (!(ht = hthread_find_HTHREAD( hthread_self() )))
+    if (!(ht = hthread_self_HTHREAD()))
         return;
     ht->ht_ob_lock = NULL;
 }
@@ -505,13 +523,14 @@ DLL_EXPORT int  hthread_obtain_lock( LOCK* plk, const char* obtain_loc )
     ILOCK* ilk;
     TIMEVAL tv;
     ilk = (ILOCK*) plk->ilk;
-    hthread_obtaining_lock( plk, obtain_loc );
     PTTRACE( "lock before", plk, NULL, obtain_loc, PTT_MAGIC );
     rc = hthread_mutex_trylock( &ilk->il_lock );
     if (EBUSY == rc)
     {
+        hthread_obtaining_lock( (LOCK*) plk, obtain_loc );
         waitdur = host_tod();
         rc = hthread_mutex_lock( &ilk->il_lock );
+        hthread_lock_obtained();
         gettimeofday( &tv, NULL );
         waitdur = host_tod() - waitdur;
     }
@@ -521,7 +540,6 @@ DLL_EXPORT int  hthread_obtain_lock( LOCK* plk, const char* obtain_loc )
         waitdur = 0;
     }
     PTTRACE2( "lock after", plk, (void*) waitdur, obtain_loc, rc, &tv );
-    hthread_lock_obtained();
     if (rc)
         loglock( ilk, rc, "obtain_lock", obtain_loc );
     if (!rc || EOWNERDEAD == rc)
@@ -728,19 +746,19 @@ DLL_EXPORT int  hthread_obtain_rdlock( RWLOCK* plk, const char* obtain_loc )
     U64 waitdur;
     ILOCK* ilk;
     ilk = (ILOCK*) plk->ilk;
-    hthread_obtaining_lock( (LOCK*) plk, obtain_loc );
     PTTRACE( "rdlock before", plk, NULL, obtain_loc, PTT_MAGIC );
     rc = hthread_rwlock_tryrdlock( &ilk->il_rwlock );
     if (EBUSY == rc)
     {
+        hthread_obtaining_lock( (LOCK*) plk, obtain_loc );
         waitdur = host_tod();
         rc = hthread_rwlock_rdlock( &ilk->il_rwlock );
+        hthread_lock_obtained();
         waitdur = host_tod() - waitdur;
     }
     else
         waitdur = 0;
     PTTRACE( "rdlock after", plk, (void*) waitdur, obtain_loc, rc );
-    hthread_lock_obtained();
     if (rc)
         loglock( ilk, rc, "obtain_rdloc", obtain_loc );
     return rc;
@@ -756,13 +774,14 @@ DLL_EXPORT int  hthread_obtain_wrlock( RWLOCK* plk, const char* obtain_loc )
     ILOCK* ilk;
     TIMEVAL tv;
     ilk = (ILOCK*) plk->ilk;
-    hthread_obtaining_lock( (LOCK*) plk, obtain_loc );
     PTTRACE( "wrlock before", plk, NULL, obtain_loc, PTT_MAGIC );
     rc = hthread_rwlock_trywrlock( &ilk->il_rwlock );
     if (EBUSY == rc)
     {
+        hthread_obtaining_lock( (LOCK*) plk, obtain_loc );
         waitdur = host_tod();
         rc = hthread_rwlock_wrlock( &ilk->il_rwlock );
+        hthread_lock_obtained();
         gettimeofday( &tv, NULL );
         waitdur = host_tod() - waitdur;
     }
@@ -772,7 +791,6 @@ DLL_EXPORT int  hthread_obtain_wrlock( RWLOCK* plk, const char* obtain_loc )
         waitdur = 0;
     }
     PTTRACE2( "wrlock after", plk, (void*) waitdur, obtain_loc, rc, &tv );
-    hthread_lock_obtained();
     if (rc)
         loglock( ilk, rc, "obtain_wrlock", obtain_loc );
     if (!rc || EOWNERDEAD == rc)
@@ -1030,10 +1048,10 @@ static void hthread_has_exited( TID tid, const char* exit_loc )
         HTHREAD* ht = hthread_find_HTHREAD_locked( tid, NULL );
         if (ht)
         {
+            my_HTHREAD = NULL;
             RemoveListEntry( &ht->ht_link );
             threadcount--;
             free( ht->ht_name );
-            free( ht->ht_ob_where );
             free_aligned( ht );
         }
     }

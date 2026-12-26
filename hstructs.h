@@ -1091,10 +1091,17 @@ atomic_update64( &sysblk.txf_stats[ contran ? 1 : 0 ].txf_ ## ctr, +1 )
                 config_processed,       /* config file processed     */
                 no_oops_icon;           /* Silent "OOPS!" dialog     */
         int     quitmout;               /* quit timeout value        */
-        U32     ints_state;             /* Common Interrupts Status  */
+        /* Read by every CPU for each storage access: they must not
+           share their cache line with anything written frequently.  */
+        ALIGN_64
         CPU_BITMAP config_mask;         /* Configured CPUs           */
         CPU_BITMAP started_mask;        /* Started CPUs              */
+
+        ALIGN_64
+        U32     ints_state;             /* Common Interrupts Status  */
         CPU_BITMAP waiting_mask;        /* Waiting CPUs              */
+
+        ALIGN_64
         U16     breakasid;              /* Break ASID                */
         BYTE    breakasid_arn;          /* Break ASID ARN            */
         U64     breakaddr[2];           /* Break address range       */

@@ -2168,6 +2168,14 @@ int     aswitch;
         DO_AUTOMATIC_TRACING();
     }
 
+#if defined( _MSVC_ ) && defined( _M_X64 )
+    /* A null frame tells longjmp to simply restore the registers. It
+       would otherwise unwind the stack frame by frame, that costs some
+       hundreds of nanoseconds for each LPSWE, STOSM, SVC, etc. There's
+       nothing to unwind: we don't have any termination handlers. */
+    ((_JUMP_BUFFER*) &regs->progjmp)->Frame = 0;
+#endif
+
     /* Set `execflag' to 0 in case EXecuted instruction did a longjmp() */
     regs->execflag = 0;
 
