@@ -2636,6 +2636,38 @@ int vr_cmd( int argc, char* argv[], char* cmdline )
 
     UNREFERENCED( cmdline );
 
+#if defined( OPTION_ZVECTOR_TRACE )
+    if (argc > 1 && CMD( argv[1], TRACE, 5 ))
+    {
+        if (argc > 3)
+        {
+            // "Invalid argument '%s'%s"
+            WRMSG( HHC02205, "E", argv[3], "" );
+            return -1;
+        }
+
+        if (argc < 3)
+        {
+            // "%-14s: %s"
+            WRMSG( HHC02203, "I", "vr trace", sysblk.vrtrace ? "ON" : "OFF" );
+            return 0;
+        }
+
+        if      (CMD( argv[2], ON,  2 )) sysblk.vrtrace = true;
+        else if (CMD( argv[2], OFF, 3 )) sysblk.vrtrace = false;
+        else
+        {
+            // "Invalid argument '%s'%s"
+            WRMSG( HHC02205, "E", argv[2], "" );
+            return -1;
+        }
+
+        // "%-14s set to %s"
+        WRMSG( HHC02204, "I", "vr trace", sysblk.vrtrace ? "ON" : "OFF" );
+        return 0;
+    }
+#endif
+
     obtain_lock( &sysblk.cpulock[ sysblk.pcpu ]);
     {
         if (!IS_CPU_ONLINE( sysblk.pcpu ))

@@ -633,12 +633,23 @@
   "register values without altering them.\n"
 
 #define vr_cmd_desc            "Display or alter vector registers"
+#if defined( OPTION_ZVECTOR_TRACE )
+  #define vr_cmd_trace_help    \
+                               \
+  "\n"                                                                          \
+  "Enter \"vr trace on\" or \"vr trace off\" to start or stop displaying the\n"  \
+  "registers before and after each vector instruction, except VLM and VSTM.\n"  \
+  "Enter \"vr trace\" by itself to display the current setting.\n"
+#else
+  #define vr_cmd_trace_help    ""
+#endif
 #define vr_cmd_help            \
                                \
   "Format: \"vr [nn=xxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxx]\" where 'nn' is the vector\n" \
   "number (0 to 31) and 'xxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxx' is the register value\n" \
   "in hexadecimal (1-32 hex digits for 128-bit). Enter \"vr\" by itself to display\n" \
-  "the register values without altering them.\n"
+  "the register values without altering them.\n" \
+  vr_cmd_trace_help
 
 #define hao_cmd_desc            "Hercules Automatic Operator"
 #define hao_cmd_help            \

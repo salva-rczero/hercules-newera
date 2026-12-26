@@ -1135,6 +1135,9 @@ atomic_update64( &sysblk.txf_stats[ contran ? 1 : 0 ].txf_ ## ctr, +1 )
 #endif /*!defined(NO_SETUID)*/
 
         bool    icount;                 /* true = enabled, else not. */
+#if defined( OPTION_ZVECTOR_TRACE )
+        bool    vrtrace;                /* true = trace vector insts */
+#endif
 
         char    *cnslport;              /* console port string       */
         char    *sysgport;              /* SYSG console port string  */

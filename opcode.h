@@ -1982,6 +1982,25 @@ do {                                                                  \
 /*-------------------------------------------------------------------*/
 #if defined( _FEATURE_129_ZVECTOR_FACILITY )
 
+    /* Vector instruction tracing ("vr trace" command): registers    */
+    /* are displayed before and after each vector instruction, other */
+    /* than VLM (E736) and VSTM (E73E), which are too frequent.      */
+
+  #if defined( OPTION_ZVECTOR_TRACE )
+
+    #define ZVECTOR_TRACE(_regs)                                               \
+        do {                                                                   \
+            if (unlikely( sysblk.vrtrace )                                     \
+                && inst[5] != 0x36 && inst[5] != 0x3E)                         \
+                ARCH_DEP( display_inst )( (_regs), inst );                     \
+        } while (0)
+
+  #else
+
+    #define ZVECTOR_TRACE(_regs)    do { } while (0)
+
+  #endif
+
     /* Program check if vector instructions are executed when TXF    */
     /* constraint mode, or if the vector enablement control (bit     */
     /* 46) and the AFP control (bit 45) in control register zero     */
@@ -1991,6 +2010,7 @@ do {                                                                  \
 
     #define ZVECTOR_CHECK(_regs)                                               \
         TXF_INSTR_CHECK(_regs);                                                \
+        ZVECTOR_TRACE(_regs);                                                  \
         if (0                                                                  \
             || !((_regs)->CR(0) & CR0_VOP)                                     \
             || !((_regs)->CR(0) & CR0_AFP)                                     \
@@ -2007,6 +2027,7 @@ do {                                                                  \
 
     #define ZVECTOR_CHECK(_regs)                                               \
         TXF_INSTR_CHECK(_regs);                                                \
+        ZVECTOR_TRACE(_regs);                                                  \
         if (0                                                                  \
             || !((_regs)->CR(0) & CR0_VOP)                                     \
             || !((_regs)->CR(0) & CR0_AFP)                                     \
@@ -2020,7 +2041,7 @@ do {                                                                  \
 
     /* Debug end of vector instruction execution                     */
 
-    #define ZVECTOR_END(_regs)  /* (do nothing) */
+    #define ZVECTOR_END(_regs)  ZVECTOR_TRACE(_regs)
 
 #endif /*defined( _FEATURE_129_ZVECTOR_FACILITY )*/
 
