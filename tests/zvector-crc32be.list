@@ -1,0 +1,313 @@
+ASMA Ver. 0.7.0  zvector-crc32be: CRC-32 (big endian) with vector instructions                      26 Dec 2026 13:40:04  Page     1
+
+ LOC       OBJECT CODE      ADDR1   ADDR2   STMT
+
+                                               2 *- zvector-crc32be ---------------------------------------------------
+                                               3 *
+                                               4 *   CRC-32 (big endian) with vector instructions
+                                               5 *
+                                               6 *   Polynomial X'04C11DB7'.
+                                               7 *   The bit order used by bzip2 and AAL5.
+                                               8 *
+                                               9 *   Each entry of table 'cases' is run and the result compared with
+                                              10 *   its expected value. On error the CPU stops in disabled wait
+                                              11 *   state BAD, with R2 = CRC computed and R9 -> failing entry.
+                                              12 *
+                                              13 *   No pre or post inversion is done: the CRC-32 usually reported
+                                              14 *   is the complement of the result with an initial value of -1.
+                                              15 *
+                                              16 *   Assembled with SATK's asma.py. 'yregs' is in yregs.mac.
+                                              17 *---------------------------------------------------------------------
+                                              18          print off
+                                            3507          print on
+                                            3508
+                                            3509 *- Housekeeping -------------------------------------------------------
+000200                      000200          3510          using crctest,r12
+000200                      001200          3511          using crctest+4096,r13
+000200  05C0                                3512 crctest  balr  r12,0                Get base addr+2
+000202  E3C0 CFFE FF71              -00002  3513          lay   r12,-2(,r12)         Load base addr
+000208  E3D0 C000 0171              001000  3514          lay   r13,4096(,r12)       Load base addr++4096
+00020E  A7F4 02D5                   0007B8  3515          j     runtests
+                                            3516 success  dwaitend load=YES          Normal completion
+000212                                      3518+success  DS    0H
+000212  8200 C018                   000218  3519+         LPSW  DWAT0009
+000218  000A0000 00000000                   3520+DWAT0009 PSW   0,0,2,0,X'000000'
+                                            3521 failure  dwait load=YES,code=BAD    Abnormal termination
+000220                                      3522+failure  DS    0H
+000220  8200 C028                   000228  3523+         LPSW  DWAT0010
+000228  000A0000 00010BAD                   3524+DWAT0010 PSW   0,0,2,0,X'010BAD'
+                                            3525
+                                            3526 *- Constant data ------------------------------------------------------
+000230                                      3527          ltorg
+000230  00000000 00060000                   3528 cr0vop   dc    0d'0',xl8'0000000000060000'    cr0afp+vop bits
+000238  00000000 8833794C                   3529 initv    dc    xl8'000000008833794c',xl8'00000000e6228b11' # R1, R2
+000248  00000000 C5B9CD4C                   3530          dc    xl8'00000000c5b9cd4c',xl8'00000000e8a45605' # R3, R4
+000258  00000000 F200AA66                   3531          dc    xl8'00000000f200aa66',xl8'0000000100000000' # R5, 1 << 32 x32
+000268  00000000 490D678D                   3532          dc    xl8'00000000490d678d',xl8'0000000000000001' # R6, 1
+000278  00000001 04D101DF                   3533          dc    xl8'0000000104d101df',xl8'0000000000000000' # u
+000288  00000001 04C11DB7                   3534          dc    xl8'0000000104C11DB7',xl8'0000000000000000' # P(x)
+                                            3535 *- Test cases ---------------------------------------------------------
+                                            3536 *              initial     length  data       expected CRC
+000298                                      3537 cases    ds    0f
+000298  FFFFFFFF 00000040                   3538          dc    x'FFFFFFFF',f'64',a(zeros),x'93394E51'
+0002A8  FFFFFFFF 00000200                   3539          dc    x'FFFFFFFF',f'512',a(zeros),x'E151AAB2'
+0002B8  00000000 00000040                   3540          dc    x'00000000',f'64',a(zeros),x'00000000'
+0002C8  FFFFFFFF 00000040                   3541          dc    x'FFFFFFFF',f'64',a(pattern),x'BCBD08F5'
+0002D8  00000000 00000040                   3542          dc    x'00000000',f'64',a(pattern),x'2F8446A4'
+0002E8  FFFFFFFF 00000050                   3543          dc    x'FFFFFFFF',f'80',a(pattern),x'BB116A4B'
+0002F8  00000000 00000050                   3544          dc    x'00000000',f'80',a(pattern),x'23F651C5'
+000308  FFFFFFFF 00000070                   3545          dc    x'FFFFFFFF',f'112',a(pattern),x'4CE4784A'
+000318  00000000 00000070                   3546          dc    x'00000000',f'112',a(pattern),x'0EAEFA6D'
+ASMA Ver. 0.7.0  zvector-crc32be: CRC-32 (big endian) with vector instructions                      26 Dec 2026 13:40:04  Page     2
+
+ LOC       OBJECT CODE      ADDR1   ADDR2   STMT
+
+000328  FFFFFFFF 00000080                   3547          dc    x'FFFFFFFF',f'128',a(pattern),x'2F18B043'
+000338  00000000 00000080                   3548          dc    x'00000000',f'128',a(pattern),x'69B85AFF'
+000348  FFFFFFFF 000000C0                   3549          dc    x'FFFFFFFF',f'192',a(pattern),x'FAE132A3'
+000358  00000000 000000C0                   3550          dc    x'00000000',f'192',a(pattern),x'4A0E328D'
+000368  FFFFFFFF 000000D0                   3551          dc    x'FFFFFFFF',f'208',a(pattern),x'2B9E6A02'
+000378  00000000 000000D0                   3552          dc    x'00000000',f'208',a(pattern),x'4910D107'
+000388  FFFFFFFF 00000200                   3553          dc    x'FFFFFFFF',f'512',a(pattern),x'D08D7AD9'
+000398  00000000 00000200                   3554          dc    x'00000000',f'512',a(pattern),x'31DCD06B'
+0003A8  12345678 00000200                   3555          dc    x'12345678',f'512',a(pattern),x'C6B610B3'
+                            0003B8  000001  3556 casesend equ   *
+                            000010  000001  3557 caselen  equ   16
+0003B8  00000000 00000000                   3558 zeros    dc    512x'00'
+0005B8  00010203 04050607                   3559 pattern  dc    x'000102030405060708090A0B0C0D0E0F'
+0005C8  10111213 14151617                   3560          dc    x'101112131415161718191A1B1C1D1E1F'
+0005D8  20212223 24252627                   3561          dc    x'202122232425262728292A2B2C2D2E2F'
+0005E8  30313233 34353637                   3562          dc    x'303132333435363738393A3B3C3D3E3F'
+0005F8  40414243 44454647                   3563          dc    x'404142434445464748494A4B4C4D4E4F'
+000608  50515253 54555657                   3564          dc    x'505152535455565758595A5B5C5D5E5F'
+000618  60616263 64656667                   3565          dc    x'606162636465666768696A6B6C6D6E6F'
+000628  70717273 74757677                   3566          dc    x'707172737475767778797A7B7C7D7E7F'
+000638  80818283 84858687                   3567          dc    x'808182838485868788898A8B8C8D8E8F'
+000648  90919293 94959697                   3568          dc    x'909192939495969798999A9B9C9D9E9F'
+000658  A0A1A2A3 A4A5A6A7                   3569          dc    x'A0A1A2A3A4A5A6A7A8A9AAABACADAEAF'
+000668  B0B1B2B3 B4B5B6B7                   3570          dc    x'B0B1B2B3B4B5B6B7B8B9BABBBCBDBEBF'
+000678  C0C1C2C3 C4C5C6C7                   3571          dc    x'C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF'
+000688  D0D1D2D3 D4D5D6D7                   3572          dc    x'D0D1D2D3D4D5D6D7D8D9DADBDCDDDEDF'
+000698  E0E1E2E3 E4E5E6E7                   3573          dc    x'E0E1E2E3E4E5E6E7E8E9EAEBECEDEEEF'
+0006A8  F0F1F2F3 F4F5F6F7                   3574          dc    x'F0F1F2F3F4F5F6F7F8F9FAFBFCFDFEFF'
+0006B8  00010203 04050607                   3575          dc    x'000102030405060708090A0B0C0D0E0F'
+0006C8  10111213 14151617                   3576          dc    x'101112131415161718191A1B1C1D1E1F'
+0006D8  20212223 24252627                   3577          dc    x'202122232425262728292A2B2C2D2E2F'
+0006E8  30313233 34353637                   3578          dc    x'303132333435363738393A3B3C3D3E3F'
+0006F8  40414243 44454647                   3579          dc    x'404142434445464748494A4B4C4D4E4F'
+000708  50515253 54555657                   3580          dc    x'505152535455565758595A5B5C5D5E5F'
+000718  60616263 64656667                   3581          dc    x'606162636465666768696A6B6C6D6E6F'
+000728  70717273 74757677                   3582          dc    x'707172737475767778797A7B7C7D7E7F'
+000738  80818283 84858687                   3583          dc    x'808182838485868788898A8B8C8D8E8F'
+000748  90919293 94959697                   3584          dc    x'909192939495969798999A9B9C9D9E9F'
+000758  A0A1A2A3 A4A5A6A7                   3585          dc    x'A0A1A2A3A4A5A6A7A8A9AAABACADAEAF'
+000768  B0B1B2B3 B4B5B6B7                   3586          dc    x'B0B1B2B3B4B5B6B7B8B9BABBBCBDBEBF'
+000778  C0C1C2C3 C4C5C6C7                   3587          dc    x'C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF'
+000788  D0D1D2D3 D4D5D6D7                   3588          dc    x'D0D1D2D3D4D5D6D7D8D9DADBDCDDDEDF'
+000798  E0E1E2E3 E4E5E6E7                   3589          dc    x'E0E1E2E3E4E5E6E7E8E9EAEBECEDEEEF'
+0007A8  F0F1F2F3 F4F5F6F7                   3590          dc    x'F0F1F2F3F4F5F6F7F8F9FAFBFCFDFEFF'
+                                            3591 *- Run the tests ------------------------------------------------------
+0007B8                                      3592 runtests ds    0h
+0007B8  EB00 C030 002F              000230  3593          lctlg cr0,cr0,cr0vop       Enable vector+afp
+0007BE  C090 FFFF FD6D              000298  3594          larl  r9,cases             R9 -> first test case
+0007C4                                      3595 nextcase ds    0h
+0007C4  5820 9000                   000000  3596          l     r2,0(,r9)            Initial CRC
+0007C8  5840 9004                   000004  3597          l     r4,4(,r9)            Length
+0007CC  E330 9008 0016              000008  3598          llgf  r3,8(,r9)            R3 -> data
+                                            3599 * Load CRC-32 constants into multiple vector registers.
+0007D2  E79E C038 0036              000238  3600          vlm   v9,v14,initv
+                                            3601 * Load the initial CRC value into the leftmost word of V0.
+0007D8  E700 0000 0044                      3602          VZERO v0
+ASMA Ver. 0.7.0  zvector-crc32be: CRC-32 (big endian) with vector instructions                      26 Dec 2026 13:40:04  Page     3
+
+ LOC       OBJECT CODE      ADDR1   ADDR2   STMT
+
+0007DE  E702 0000 2022              000000  3603          VLVGF v0,r2,0
+                                            3604 * Load a 64-byte data chunk and XOR with CRC
+0007E4  E714 3000 0036              000000  3605          VLM   v1,v4,0(r3)    /* 64-bytes into V1..V4 */
+0007EA  E710 1000 006D                      3606          VX    v1,v0,v1       /* V1 ^= CRC */
+0007F0  A73B 0040                           3607          AGHI  r3,64          /* BUF = BUF + 64 */
+0007F4  A74B FFC0                           3608          AGHI  r4,-64         /* LEN = LEN - 64 */
+                                            3609 * Check remaining buffer size and jump to proper folding method. */
+0007F8  A74F 0040                           3610          cghi  r4,64
+0007FC  A744 0019                   00082E  3611          jl    less
+                                            3612 * Load the next 64-byte data chunk into V5 to V8 */
+000800  E758 3000 0036              000000  3613 loop     VLM    v5,v8,0(r3)
+000806  E719 1300 50BC                      3614          VGFMAG v1,v9,v1,v5
+00080C  E729 2300 60BC                      3615          VGFMAG v2,v9,v2,v6
+000812  E739 3300 70BC                      3616          VGFMAG v3,v9,v3,v7
+000818  E749 4300 80BC                      3617          VGFMAG v4,v9,v4,v8
+00081E  A73B 0040                           3618          AGHI   r3,64          /* BUF = BUF + 64 */
+000822  A74B FFC0                           3619          AGHI   r4,-64         /* LEN = LEN - 64 */
+000826  A74F 0040                           3620          cghi   r4,64
+00082A  A7B4 FFEB                   000800  3621          jnl    loop
+                                            3622 * Fold V1 to V4 into a single 128-bit value in V1. */
+00082E  E71A 1300 20BC                      3623 less     VGFMAG v1,v10,v1,v2
+000834  E71A 1300 30BC                      3624          VGFMAG v1,v10,v1,v3
+00083A  E71A 1300 40BC                      3625          VGFMAG v1,v10,v1,v4
+                                            3626 * Check whether to continue with 64-bit folding. */
+000840  A74F 0010                           3627          cghi  r4,16
+000844  A744 0010                   000864  3628          jl    final
+000848  E723 0000 0006              000000  3629 loop16   VL    v2,0(r3)            /* Load next data chunk */
+00084E  E71A 1300 20BC                      3630          VGFMAG v1,v10,v1,v2       /* Fold next data chunk */
+000854  A73B 0010                           3631          AGHI   r3,16          /* BUF = BUF + 16 */
+000858  A74B FFF0                           3632          AGHI   r4,-16         /* LEN = LEN - 16 */
+00085C  A74F 0010                           3633          cghi   r4,16
+000860  A7B4 FFF4                   000848  3634          jnl    loop16
+000864  E71B 1000 30B4                      3635 final    VGFMG  v1,v11,v1
+00086A  E71C 1000 30B4                      3636          VGFMG  v1,v12,v1
+000870  E721 0000 20D4                      3637          VUPLLF v2,v1
+000876  E72D 2000 30B4                      3638          VGFMG  v2,v13,v2
+00087C  E722 0000 20D4                      3639          VUPLLF v2,v2
+000882  E72E 2300 10BC                      3640          VGFMAG v2,v14,v2,v1
+000888  E722 0003 2021              000003  3641          VLGVF  r2,v2,3
+                                            3642 *- Check the result ---------------------------------------------------
+00088E  5520 900C                   00000C  3643          cl    r2,12(,r9)           CRC as expected?
+000892  A774 FCC7                   000220  3644          jne   failure              No, error
+000896  A79B 0010                           3645          aghi  r9,caselen           R9 -> next test case
+00089A  C0A0 FFFF FD8F              0003B8  3646          larl  r10,casesend
+0008A0  B920 009A                           3647          cgr   r9,r10               All done?
+0008A4  A744 FF90                   0007C4  3648          jl    nextcase             No, continue
+0008A8  A7F4 FCB5                   000212  3649          j     success
+                                            3650 *---------------------------------------------------------------------
+                                            3651          end
+ASMA Ver. 0.7.0  zvector-crc32be: CRC-32 (big endian) with vector instructions                      26 Dec 2026 13:40:04  Page     4
+
+     SYMBOL        TYPE  VALUE   LENGTH  DEFN  REFERENCES
+
+CASELEN             U    000010       1  3557  3645
+CASES               F    000298       4  3537  3594
+CASESEND            U    0003B8       1  3556  3646
+CODE                2    000000    2220  3488
+CR0                 U    000000       1  3400  3593
+CR0VOP              D    000230       8  3528  3593
+CRCTEST             I    000200       2  3512  3505  3510  3511
+DWAT0009            3    000218       8  3520  3519
+DWAT0010            3    000228       8  3524  3523
+FAILURE             H    000220       2  3522  3644
+FINAL               I    000864       6  3635  3628
+IMAGE               1    000000    2220     0
+INITV               X    000238       8  3529  3600
+LESS                I    00082E       6  3623  3611
+LOOP                I    000800       6  3613  3621
+LOOP16              I    000848       6  3629  3634
+NEXTCASE            H    0007C4       2  3595  3648
+PAGE0               J    000000    2220  3488  3491  3498  3500  3504  3506
+PATTERN             X    0005B8      16  3559  3541  3542  3543  3544  3545  3546  3547  3548  3549  3550  3551  3552  3553  3554
+                                               3555
+PREVORG             U    000200       1  3499  3502
+R0                  U    000000       1  3401
+R1                  U    000001       1  3402
+R10                 U    00000A       1  3411  3646  3647
+R11                 U    00000B       1  3412
+R12                 U    00000C       1  3413  3510  3512  3513  3514
+R13                 U    00000D       1  3414  3511  3514
+R14                 U    00000E       1  3415
+R15                 U    00000F       1  3416
+R2                  U    000002       1  3403  3596  3603  3641  3643
+R3                  U    000003       1  3404  3598  3605  3607  3613  3618  3629  3631
+R4                  U    000004       1  3405  3597  3608  3610  3619  3620  3627  3632  3633
+R5                  U    000005       1  3406
+R6                  U    000006       1  3407
+R7                  U    000007       1  3408
+R8                  U    000008       1  3409
+R9                  U    000009       1  3410  3594  3596  3597  3598  3643  3645  3647
+RUNTESTS            H    0007B8       2  3592  3515
+SUCCESS             H    000212       2  3518  3649
+V0                  U    000000       1  3417  3602  3603  3606
+V1                  U    000001       1  3418  3605  3606  3614  3623  3624  3625  3630  3635  3636  3637  3640
+V10                 U    00000A       1  3427  3623  3624  3625  3630
+V11                 U    00000B       1  3428  3635
+V12                 U    00000C       1  3429  3636
+V13                 U    00000D       1  3430  3638
+V14                 U    00000E       1  3431  3600  3640
+V15                 U    00000F       1  3432
+V16                 U    000010       1  3433
+V17                 U    000011       1  3434
+V18                 U    000012       1  3435
+V19                 U    000013       1  3436
+V2                  U    000002       1  3419  3615  3623  3629  3630  3637  3638  3639  3640  3641
+V20                 U    000014       1  3437
+V21                 U    000015       1  3438
+V22                 U    000016       1  3439
+V23                 U    000017       1  3440
+ASMA Ver. 0.7.0  zvector-crc32be: CRC-32 (big endian) with vector instructions                      26 Dec 2026 13:40:04  Page     5
+
+     SYMBOL        TYPE  VALUE   LENGTH  DEFN  REFERENCES
+
+V24                 U    000018       1  3441
+V25                 U    000019       1  3442
+V26                 U    00001A       1  3443
+V27                 U    00001B       1  3444
+V28                 U    00001C       1  3445
+V29                 U    00001D       1  3446
+V3                  U    000003       1  3420  3616  3624
+V30                 U    00001E       1  3447
+V31                 U    00001F       1  3448
+V4                  U    000004       1  3421  3605  3617  3625
+V5                  U    000005       1  3422  3613  3614
+V6                  U    000006       1  3423  3615
+V7                  U    000007       1  3424  3616
+V8                  U    000008       1  3425  3613  3617
+V9                  U    000009       1  3426  3600  3614  3615  3616  3617
+ZEROS               X    0003B8       1  3558  3538  3539  3540
+ASMA Ver. 0.7.0  zvector-crc32be: CRC-32 (big endian) with vector instructions                      26 Dec 2026 13:40:04  Page     6
+
+ MACRO    DEFN  REFERENCES
+
+ANTR        84
+APROB      216
+ARCHIND    376   3450
+ARCHLVL    517   3449
+ASAIPL     643   3503
+ASALOAD    723   3487
+ASAREA     778
+ASAZAREA   963
+CPUWAIT   1046
+DSECTS    1372
+DWAIT     1575   3517   3521
+DWAITEND  1632   3516
+ENADEV    1640
+ESA390    1740
+IOCB      1751
+IOCBDS    1927
+IOFMT     1961
+IOINIT    2299
+IOTRFR    2340
+ORB       2388
+POINTER   2577
+PSWFMT    2605
+RAWAIT    2739
+RAWIO     2835
+SIGCPU    2993
+SMMGR     3051
+SMMGRB    3151
+TRAP128   3200
+TRAP64    3177   3489   3492
+TRAPS     3213
+YREGS     3399
+ZARCH     3287
+ZEROH     3299
+ZEROL     3327
+ZEROLH    3355
+ZEROLL    3378
+ASMA Ver. 0.7.0  zvector-crc32be: CRC-32 (big endian) with vector instructions                      26 Dec 2026 13:40:04  Page     7
+
+   DESC    SYMBOL  SIZE    POS      ADDR
+
+Entry: 0
+
+Image      IMAGE   2220  000-8AB  000-8AB
+  Region   CODE    2220  000-8AB  000-8AB
+    CSECT  PAGE0   2220  000-8AB  000-8AB
+ASMA Ver. 0.7.0  zvector-crc32be: CRC-32 (big endian) with vector instructions                      26 Dec 2026 13:40:04  Page     8
+
+   STMT                        FILE NAME
+
+1     D:\hiperion\hyperion-develop\tests\zvector-crc32be.asm
+2     D:/hiperion/SATK/srcasm\satk.mac
+
+
+** NO ERRORS FOUND **
+
+

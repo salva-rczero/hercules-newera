@@ -1,0 +1,55 @@
+***********************************************************************
+*        Register equates
+***********************************************************************
+         MACRO
+&LABEL   YREGS
+CR0      EQU   0
+R0       EQU   0
+R1       EQU   1
+R2       EQU   2
+R3       EQU   3
+R4       EQU   4
+R5       EQU   5
+R6       EQU   6
+R7       EQU   7
+R8       EQU   8
+R9       EQU   9
+R10      EQU   10
+R11      EQU   11
+R12      EQU   12
+R13      EQU   13
+R14      EQU   14
+R15      EQU   15
+V0       EQU   0
+V1       EQU   1
+V2       EQU   2
+V3       EQU   3
+V4       EQU   4
+V5       EQU   5
+V6       EQU   6
+V7       EQU   7
+V8       EQU   8
+V9       EQU   9
+V10      EQU   10
+V11      EQU   11
+V12      EQU   12
+V13      EQU   13
+V14      EQU   14
+V15      EQU   15
+V16      EQU   16
+V17      EQU   17
+V18      EQU   18
+V19      EQU   19
+V20      EQU   20
+V21      EQU   21
+V22      EQU   22
+V23      EQU   23
+V24      EQU   24
+V25      EQU   25
+V26      EQU   26
+V27      EQU   27
+V28      EQU   28
+V29      EQU   29
+V30      EQU   30
+V31      EQU   31
+         MEND

@@ -6,8 +6,8 @@
 *   PLEASE NOTE that this test only performs the simplest most basic
 *   tests. Exceptions are not tested.
 *
-*   Assembled with SATK's asma.py. 'yregs' is a macro that is not
-*   part of SATK: it simply defines the usual register equates.
+*   Assembled with SATK's asma.py. 'yregs' is a macro that
+*   defines the usual register equates: see yregs.mac.
 *
 *----------------------------------------------------------------------
          print off

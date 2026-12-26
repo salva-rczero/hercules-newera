@@ -667,6 +667,7 @@ EXTRA_DIST =                    \
      wild.assemble              \
      wild.listing               \
      wild.tst                   \
+     yregs.mac                  \
      zeos.assemble              \
      zeos.listing               \
      zeos.tst                   \
@@ -674,6 +675,14 @@ EXTRA_DIST =                    \
      zvector-basic.core         \
      zvector-basic.list         \
      zvector-basic.tst          \
+     zvector-crc32.asm          \
+     zvector-crc32.core         \
+     zvector-crc32.list         \
+     zvector-crc32.tst          \
+     zvector-crc32be.asm        \
+     zvector-crc32be.core       \
+     zvector-crc32be.list       \
+     zvector-crc32be.tst        \
      zvector-e6-01-loads.asm    \
      zvector-e6-01-loads.core   \
      zvector-e6-01-loads.list   \

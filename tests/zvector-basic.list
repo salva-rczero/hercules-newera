@@ -1,4 +1,4 @@
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     1
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     1
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -9,8 +9,8 @@ ASMA Ver. 0.7.0  zVector tests                                                  
                                                6 *   PLEASE NOTE that this test only performs the simplest most basic
                                                7 *   tests. Exceptions are not tested.
                                                8 *
-                                               9 *   Assembled with SATK's asma.py. 'yregs' is a macro that is not
-                                              10 *   part of SATK: it simply defines the usual register equates.
+                                               9 *   Assembled with SATK's asma.py. 'yregs' is a macro that
+                                              10 *   defines the usual register equates: see yregs.mac.
                                               11 *
                                               12 *----------------------------------------------------------------------
                                               13          print off
@@ -58,7 +58,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 000338                                      3544          ds    0d
 000338  00010203 04050607                   3545 data000  dc    x'0001020304050607',x'7F808190C0D0EDFF'
 000348  00010203 04050607                   3546          dc    x'0001020304050607',x'7F808190C0D0EDFF'
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     2
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     2
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -118,7 +118,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 000638  FFFFFFFF FFFFFFFF                   3600          dc    x'ffffffffffffffff',x'ffffffffffffffff'
 000648  7FFFFFFF FFFFFFFF                   3601          dc    x'7fffffffffffffff',x'ffffffffffffffff'
 000658  80000000 00000000                   3602          dc    x'8000000000000000',x'0000000000000000'
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     3
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     3
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -178,7 +178,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 0008DC  D52F C6EA C71A      0008EA  00091A  3656          clc   have01,must01
 0008E2  A774 FC9F                   000220  3657          jne   failure
 0008E6  A7F4 0032                   00094A  3658          j     test02
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     4
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     4
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -238,7 +238,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 000B14  D54F C922 C972      000B22  000B72  3712          clc   have06,must06
 000B1A  A774 FB83                   000220  3713          jne   failure
 000B1E  A7F4 0052                   000BC2  3714          j     test07
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     5
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     5
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -298,7 +298,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 000E5A  80018001 80018001                   3768          dc    x'80018001800180018001800180018001'
 000E6A  01FF0000 01FF0000                   3769          dc    x'01ff000001ff000001ff000001ff0000'
 000E7A  60000000 60000000                   3770          dc    x'60000000600000006000000060000000'
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     6
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     6
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -358,7 +358,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 0010C0  E720 CF0A 0006              00110A  3824          vl    v2,data12_2
 0010C6  E712 3000 30B4                      3825          vgfm  v1,v2,v3,3
 0010CC  E711 CF2A 003E              00112A  3826          vstm  v1,v1,have12_1
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     7
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     7
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -418,7 +418,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 0012B2  00440069 006C0065                   3880 data16_2 dc    x'00440069006c00650000000000000000'
 0012C2  0041005A 00C000D6                   3881          dc    x'0041005a00c000d600d800de00000000'
 0012D2  A000C000 A000C000                   3882          dc    x'a000c000a000c000a000c00000000000'
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     8
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     8
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -478,7 +478,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 0014BC  00660069 006C0065                   3936 must20   dc    x'00660069006c00650000000000000000'
                                             3937 *- VPKLS --------------------------------------------------------------
 0014CC  E723 D2EC 0036              0014EC  3938 test21   vlm   v2,v3,data21
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page     9
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page     9
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -538,7 +538,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
                                             3992 *- VSLR ---------------------------------------------------------------
 0016AC  E723 D4CC 0036              0016CC  3993 test26   vlm   v2,v3,data26
 0016B2  E712 3004 0087                      3994          vsrd  v1,v2,v3,4
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page    10
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page    10
 
  LOC       OBJECT CODE      ADDR1   ADDR2   STMT
 
@@ -589,7 +589,7 @@ ASMA Ver. 0.7.0  zVector tests                                                  
 0018BA  FFFFFFFF FFFFFFFD                   4039          dc    x'fffffffffffffffd',x'0000000000000000'
                                             4040 *----------------------------------------------------------------------
                                             4041          end
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page    11
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page    11
 
      SYMBOL        TYPE  VALUE   LENGTH  DEFN  REFERENCES
 
@@ -649,7 +649,7 @@ HAVE04              X    000A6A      32  3692  3685  3688  3689
 HAVE05              X    000AD0      16  3703  3699  3700
 HAVE06              X    000B22      80  3715  3711  3712
 HAVE07              X    000C16      48  3735  3726  3728  3730  3731
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page    12
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page    12
 
      SYMBOL        TYPE  VALUE   LENGTH  DEFN  REFERENCES
 
@@ -709,7 +709,7 @@ MUST22              X    001566      16  3956  3951
 MUST23              X    0015D6       8  3968  3961
 MUST24              X    00163C       8  3980  3974
 MUST25              X    00169C       8  3991  3985
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page    13
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page    13
 
      SYMBOL        TYPE  VALUE   LENGTH  DEFN  REFERENCES
 
@@ -769,7 +769,7 @@ TEST24              I    0015E6       6  3970  3963
 TEST25              I    00164C       6  3982  3976
 TEST26              I    0016AC       6  3993  3987
 TEST27              I    00170C       6  4004  3998
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page    14
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page    14
 
      SYMBOL        TYPE  VALUE   LENGTH  DEFN  REFERENCES
 
@@ -818,7 +818,7 @@ V8                  U    000008       1  3420  3539  3567  3630  3706  3711  374
 V9                  U    000009       1  3421  3534  3539  3562  3567  3626  3630  3707  3741
 ZEROES              X    000238      16  3524
 ZVECTOR             I    000200       2  3507  3500  3505  3506
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page    15
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page    15
 
  MACRO    DEFN  REFERENCES
 
@@ -858,7 +858,7 @@ ZEROH     3294
 ZEROL     3322
 ZEROLH    3350
 ZEROLL    3373
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page    16
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page    16
 
    DESC    SYMBOL  SIZE     POS        ADDR
 
@@ -867,12 +867,12 @@ Entry: 0
 Image      IMAGE   6346  0000-18C9  0000-18C9
   Region   CODE    6346  0000-18C9  0000-18C9
     CSECT  PAGE0   6346  0000-18C9  0000-18C9
-ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 09:41:09  Page    17
+ASMA Ver. 0.7.0  zVector tests                                                                      26 Dec 2026 13:43:37  Page    17
 
-   STMT                                         FILE NAME
+   STMT                       FILE NAME
 
-1     C:\Users\salva\AppData\Local\Temp\claude\s\423306125028\scratchpad\asm\zvector-basic.asm
-2     D:\hiperion\SATK\srcasm\satk.mac
+1     D:\hiperion\hyperion-develop\tests\zvector-basic.asm
+2     D:/hiperion/SATK/srcasm\satk.mac
 
 
 ** NO ERRORS FOUND **
