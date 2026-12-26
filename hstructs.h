@@ -108,54 +108,16 @@
 #else
   #error MAX_CPU_ENGS cannot exceed 128
 #endif
-struct IMAPS {
-    U64 imap01[256];
-    U64 imapa4[256];
-    U64 imapa5[16];
-    U64 imapa6[256];
-    U64 imapa7[16];
-    U64 imapb2[256];
-    U64 imapb3[256];
-    U64 imapb9[256];
-    U64 imapc0[16];
-    U64 imapc2[16];
-    U64 imapc4[16];
-    U64 imapc6[16];
-    U64 imapc8[16];
-    U64 imape3[256];
-    U64 imape4[256];
-    U64 imape5[256];
-    U64 imape6[256];
-    U64 imape7[256];
-    U64 imapeb[256];
-    U64 imapec[256];
-    U64 imaped[256];
-    U64 imapxx[256];
 
-    U64 imap01T[256];
-    U64 imapa4T[256];
-    U64 imapa5T[16];
-    U64 imapa6T[256];
-    U64 imapa7T[16];
-    U64 imapb2T[256];
-    U64 imapb3T[256];
-    U64 imapb9T[256];
-    U64 imapc0T[16];
-    U64 imapc2T[16];
-    U64 imapc4T[16];
-    U64 imapc6T[16];
-    U64 imapc8T[16];
-    U64 imape3T[256];
-    U64 imape4T[256];
-    U64 imape5T[256];
-    U64 imape6T[256];
-    U64 imape7T[256];
-    U64 imapebT[256];
-    U64 imapecT[256];
-    U64 imapedT[256];
-    U64 imapxxT[256];
-};
-typedef struct IMAPS IMAPS;
+#if defined( OPTION_INSTR_COUNT_AND_TIME )
+typedef struct {
+    U16 base;
+    U8 pos;
+    U8 mask;
+} HASH;
+#define MAX_HASH    (16 * 256)
+#endif // defined( OPTION_INSTR_COUNT_AND_TIME )
+
 /*-------------------------------------------------------------------*/
 /*       Structure definition for CPU register context               */
 /*-------------------------------------------------------------------*/
@@ -627,12 +589,10 @@ struct REGS {                           /* Processor registers       */
      /* TLB - Translation lookaside buffer                           */
         unsigned int tlbID;             /* Validation identifier     */
         TLB     tlb;                    /* Translation lookaside buf */
+
 #if defined( OPTION_INSTR_COUNT_AND_TIME )
-
-        // struct timeval start_time;      /* OPCODE start time         */
-        U64     start_time;             /* OPCODE start time         */
-        IMAPS   imaps;
-
+        ALIGN_64  U64 icount_num[MAX_HASH];   /* Instructions counter      */
+        ALIGN_64  U64 icount_time[MAX_HASH];  /* Instructions accum time   */
 #endif // defined( OPTION_INSTR_COUNT_AND_TIME )
 
         BLOCK_TRAILER;                  /* Name of block  END        */
@@ -1226,6 +1186,10 @@ atomic_update64( &sysblk.txf_stats[ contran ? 1 : 0 ].txf_ ## ctr, +1 )
 #else
   #define  DEFAULT_MLVL     (MLVL_VERBOSE | MLVL_EMSGLOC)
 #endif
+
+#if defined( OPTION_INSTR_COUNT_AND_TIME )
+        ALIGN_64 HASH hash_table[256];
+#endif // defined( OPTION_INSTR_COUNT_AND_TIME )
 
         BLOCK_TRAILER;                  /* eye-end                   */
 };

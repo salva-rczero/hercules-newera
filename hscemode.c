@@ -2767,8 +2767,8 @@ typedef struct {
     unsigned char opcode1; // Operation code, first byte
     unsigned char opcode2; // Operation code, second byte
     U8 opc2pos;            // Opcode2 position in Instr
-    U64 count;             // Execution count from sum.imap??
-    U64 time;              // Execution time
+    U64 count;             // Instruction Execution count
+    U64 time;              // Accumulated time, in ICOUNT_UNITS
 } ICOUNT_INSTR;
 
 /*-------------------------------------------------------------------*/
@@ -2787,21 +2787,22 @@ static int icount_cmd_sort(const void *x, const void *y)
 /*-------------------------------------------------------------------*/
 int icount_cmd( int argc, char* argv[], char* cmdline )
 {
-    int i, i1, i2, i3;
+    int i, i1, i3;
     REGS *regs;
     BYTE fakeinst[6];
 
 #define  MAX_ICOUNT_INSTR   1000    /* Maximum number of instructions
                                      in architecture instruction set */
     U64  total;
-    LARGE_INTEGER freq;
 
     ICOUNT_INSTR icount[MAX_ICOUNT_INSTR];
 
     char buf[ 192 ];
     char instText[ 7 ];
 
-    IMAPS sum = { 0 };
+    U64 sys_icount_num[MAX_HASH] = { 0 };   /* Instructions counter      */
+    U64 sys_icount_time[MAX_HASH] = { 0 };  /* Instructions accum time   */
+    static int hash_from_magic[MAX_HASH];  /* Invert HASH table helper */
 
     UNREFERENCED( cmdline );
 
@@ -2825,7 +2826,8 @@ int icount_cmd( int argc, char* argv[], char* cmdline )
                 regs = sysblk.regs[i3];
                 if (regs != NULL)
                 {
-                    memset(&regs->imaps, 0, sizeof regs->imaps);
+                    memset(&regs->icount_num, 0, sizeof regs->icount_num);
+                    memset(&regs->icount_time, 0, sizeof regs->icount_time);
                 }
             }
             // "%-14s set to %s"
@@ -2837,6 +2839,40 @@ int icount_cmd( int argc, char* argv[], char* cmdline )
             || CMD( argv[1], START,  3 )
         )
         {
+            for (int i = 0; i < 256; i++) {
+                switch (i) {
+                case 0x01: sysblk.hash_table[i] = (HASH){ 1 * 256, 1, 0xff }; break;
+                case 0xA4: sysblk.hash_table[i] = (HASH){ 2 * 256, 1, 0xff }; break;
+                case 0xA6: sysblk.hash_table[i] = (HASH){ 3 * 256, 1, 0xff }; break;
+                case 0xB2: sysblk.hash_table[i] = (HASH){ 4 * 256, 1, 0xff }; break;
+                case 0xB3: sysblk.hash_table[i] = (HASH){ 5 * 256, 1, 0xff }; break;
+                case 0xB9: sysblk.hash_table[i] = (HASH){ 6 * 256, 1, 0xff }; break;
+                case 0xE3: sysblk.hash_table[i] = (HASH){ 7 * 256, 5, 0xff }; break;
+                case 0xE4: sysblk.hash_table[i] = (HASH){ 8 * 256, 1, 0xff }; break;
+                case 0xE5: sysblk.hash_table[i] = (HASH){ 9 * 256, 1, 0xff }; break;
+                case 0xE6: sysblk.hash_table[i] = (HASH){ 10 * 256, (sysblk.arch_mode == ARCH_900_IDX) ? 5 : 1, 0xff }; break;
+                case 0xE7: sysblk.hash_table[i] = (HASH){ 11 * 256, 5, 0xff }; break;
+                case 0xEB: sysblk.hash_table[i] = (HASH){ 12 * 256, 5, 0xff }; break;
+                case 0xEC: sysblk.hash_table[i] = (HASH){ 13 * 256, 5, 0xff }; break;
+                case 0xED: sysblk.hash_table[i] = (HASH){ 14 * 256, 5, 0xff }; break;
+                case 0xA5: sysblk.hash_table[i] = (HASH){ 15 * 256 + 0 * 16, 1, 0x0f }; break;
+                case 0xA7: sysblk.hash_table[i] = (HASH){ 15 * 256 + 1 * 16, 1, 0x0f }; break;
+                case 0xC0: sysblk.hash_table[i] = (HASH){ 15 * 256 + 2 * 16, 1, 0x0f }; break;
+                case 0xC2: sysblk.hash_table[i] = (HASH){ 15 * 256 + 3 * 16, 1, 0x0f }; break;
+                case 0xC4: sysblk.hash_table[i] = (HASH){ 15 * 256 + 4 * 16, 1, 0x0f }; break;
+                case 0xC6: sysblk.hash_table[i] = (HASH){ 15 * 256 + 5 * 16, 1, 0x0f }; break;
+                case 0xC8: sysblk.hash_table[i] = (HASH){ 15 * 256 + 6 * 16, 1, 0x0f }; break;
+                default:   sysblk.hash_table[i] = (HASH){ 0, 0, 0xff }; break;
+                    // NOTE: Alter MAX_HASH (16 * 256) if needed
+                }
+            }
+            for (int i = 0; i < 256; i++) {
+                HASH h = sysblk.hash_table[i];
+                for (int v = 0; v <= h.mask; v++) {
+                    int magic = h.base + v;
+                    hash_from_magic[magic] = (h.base == 0) ? 0 : i;
+                }
+            }
             sysblk.icount = true;
             // "%-14s set to %s"
             WRMSG( HHC02204, "I", argv[0], "ENABLE" );
@@ -2858,19 +2894,16 @@ int icount_cmd( int argc, char* argv[], char* cmdline )
     }
 
     /* (collect...) */
-    U64 *pa = (U64 *)&sum;
-    volatile SYSBLK *keep = &sysblk;
-    printf("%p\n", keep);
 
     for (i3 = 0; i3 < sysblk.maxcpu; i3++)
     {
         regs = sysblk.regs[i3];
         if (regs != NULL)
         {
-            U64* pb = (U64*)&regs->imaps;
-            for (i = 0; i < sizeof(struct IMAPS) / sizeof(U64); i++)
+            for (i = 0; i < MAX_HASH; i++)
             {
-                pa[i] += pb[i];
+                sys_icount_num[i] += regs->icount_num[i];
+                sys_icount_time[i] += regs->icount_time[i];
             }
         }
     }
@@ -2878,84 +2911,29 @@ int icount_cmd( int argc, char* argv[], char* cmdline )
     i = 0;
     total = 0;
 
-    for (i1 = 0; i1 < 256; i1++)
+    for (int magic = 0; magic < MAX_HASH; magic++)
     {
-        switch (i1)
+        if (sys_icount_num[magic])
         {
-#define ICOUNT_COLLECT_CASE( _case, _map, _mapT, _nn, _pos )        \
-                                                                    \
-            case _case:                                             \
-            {                                                       \
-                for (i2=0; i2 < _nn; i2++)                          \
-                {                                                   \
-                    if (sum._map[ i2 ])                    \
-                    {                                               \
-                        icount[i].opcode1 = i1;                     \
-                        icount[i].opcode2 = i2;                     \
-                        icount[i].opc2pos = _pos;                   \
-                        icount[i].time = sum._mapT[ i2 ];  \
-                        icount[i++].count = sum._map[ i2 ];\
-                        total += sum._map[ i2 ];           \
-                                                                    \
-                        if (i == (MAX_ICOUNT_INSTR - 1))            \
-                        {                                           \
-                            /* "Too many instructions! (Sorry!)" */ \
-                            WRMSG( HHC02252, "E" );                 \
-                            return -1;                              \
-                        }                                           \
-                    }                                               \
-                }                                                   \
-                break;                                              \
-            }
+            int hidx = hash_from_magic[magic];
+            HASH hash = sysblk.hash_table[hidx];
+            icount[i].opcode1 = (hash.pos == 0) ? magic : hidx;
+            icount[i].opcode2 = (hash.pos == 0) ? 0 : magic & hash.mask;
+            icount[i].opc2pos = hash.pos;
+            icount[i].time = sys_icount_time[magic];
+            icount[i++].count = sys_icount_num[magic];
 
-            ICOUNT_COLLECT_CASE(0x01, imap01, imap01T, 256, 1)
-                ICOUNT_COLLECT_CASE(0xA4, imapa4, imapa4T, 256, 1)
-                ICOUNT_COLLECT_CASE(0xA5, imapa5, imapa5T, 16, 1)
-                ICOUNT_COLLECT_CASE(0xA6, imapa6, imapa6T, 256, 1)
-                ICOUNT_COLLECT_CASE(0xA7, imapa7, imapa7T, 16, 1)
-                ICOUNT_COLLECT_CASE(0xB2, imapb2, imapb2T, 256, 1)
-                ICOUNT_COLLECT_CASE(0xB3, imapb3, imapb3T, 256, 1)
-                ICOUNT_COLLECT_CASE(0xB9, imapb9, imapb9T, 256, 1)
-                ICOUNT_COLLECT_CASE(0xC0, imapc0, imapc0T, 16, 1)
-                ICOUNT_COLLECT_CASE(0xC2, imapc2, imapc2T, 16, 1)
-                ICOUNT_COLLECT_CASE(0xC4, imapc4, imapc4T, 16, 1)
-                ICOUNT_COLLECT_CASE(0xC6, imapc6, imapc6T, 16, 1)
-                ICOUNT_COLLECT_CASE(0xC8, imapc8, imapc8T, 16, 1)
-                ICOUNT_COLLECT_CASE(0xE3, imape3, imape3T, 256, 5)
-                ICOUNT_COLLECT_CASE(0xE4, imape4, imape4T, 256, 1)
-                ICOUNT_COLLECT_CASE(0xE5, imape5, imape5T, 256, 1)
-                ICOUNT_COLLECT_CASE(0xE6, imape6, imape6T, 256, 5)
-                ICOUNT_COLLECT_CASE(0xE7, imape7, imape7T, 256, 5)
-                ICOUNT_COLLECT_CASE(0xEB, imapeb, imapebT, 256, 5)
-                ICOUNT_COLLECT_CASE(0xEC, imapec, imapecT, 256, 5)
-                ICOUNT_COLLECT_CASE(0xED, imaped, imapedT, 256, 5)
+            total += sys_icount_num[magic];
 
-        default:
+            if (i == (MAX_ICOUNT_INSTR - 1))
             {
-
-                if (sum.imapxx[i1])
-                {
-                    icount[i].opcode1 = i1;
-                    icount[i].opcode2 = 0;
-                    icount[i].opc2pos = 0;
-                    icount[i].time = sum.imapxxT[i1];
-                    icount[i++].count = sum.imapxx[i1];
-
-                    total += sum.imapxx[i1];
-
-                    if (i == (MAX_ICOUNT_INSTR - 1))
-                    {
-                        // "Too many instructions! (Sorry!)"
-                        WRMSG(HHC02252, "E");
-                        return -1;
-                    }
-                }
-                break;
+                // "Too many instructions! (Sorry!)"
+                WRMSG(HHC02252, "E");
+                return -1;
             }
         }
-        /* end switch() */
     }
-    /* end for() */
+
 
     /* (sort...) */
     qsort(icount, i, sizeof(ICOUNT_INSTR), icount_cmd_sort);
@@ -2964,7 +2942,6 @@ int icount_cmd( int argc, char* argv[], char* cmdline )
 
     /* (print...) */
     regs = sysblk.regs[sysblk.pcpu];
-    QueryPerformanceFrequency(&freq);
 
     // "%s"
     WRMSG( HHC02292, "I", "Sorted icount display:" );
@@ -3009,17 +2986,15 @@ int icount_cmd( int argc, char* argv[], char* cmdline )
             }
         }
 
-        double micros = (double)icount[i1].time * 1e6 / (double)freq.QuadPart;
-
         bufl = MSGBUF
         (
             buf,
-            "Inst %s count %" ICOUNT_WIDTH PRIu64 " (%2d%%) time %" ICOUNT_WIDTH PRIu64 " (%10f) ",
+            "Inst %s count %" ICOUNT_WIDTH PRIu64 " (%2d%%) " ICOUNT_UNITS " %" ICOUNT_WIDTH PRIu64 " (%10f) ",
             instText,
             icount[i1].count,
             (int)(icount[i1].count * 100 / total),
-            (U64)micros,
-            ((float)micros / icount[i1].count)
+            icount[i1].time,
+            (double) icount[i1].time / icount[i1].count
         );
 
         fakeinst[0] = icount[i1].opcode1;

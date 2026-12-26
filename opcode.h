@@ -224,194 +224,65 @@ OPCD_DLL_IMPORT int iprint_router_func( int arch_mode, BYTE inst[], char mnemoni
 /*-------------------------------------------------------------------*/
 /*               Individual instruction counting                     */
 /*-------------------------------------------------------------------*/
-            // gettimeofday(&(_regs)->start_time, NULL);                
-
 #if defined( OPTION_INSTR_COUNT_AND_TIME )
 
-#define BEG_COUNT_INSTR( _inst, _regs )                             \
-    do                                                              \
-    {                                                               \
-        if (sysblk.icount)                                          \
-        {                                                           \
-            U64 used;                                               \
-            QueryPerformanceCounter((LARGE_INTEGER *)&(_regs)->start_time);          \
-            switch ((_inst)[0]) {                                   \
-            case 0x01:                                              \
-                used = (_regs)->imaps.imap01[(_inst)[1]]++;           \
-                break;                                              \
-            case 0xA4:                                              \
-                used = (_regs)->imaps.imapa4[(_inst)[1]]++;           \
-                break;                                              \
-            case 0xA5:                                              \
-                used = (_regs)->imaps.imapa5[(_inst)[1] & 0x0F]++;    \
-                break;                                              \
-            case 0xA6:                                              \
-                used = (_regs)->imaps.imapa6[(_inst)[1]]++;           \
-                break;                                              \
-            case 0xA7:                                              \
-                used = (_regs)->imaps.imapa7[(_inst)[1] & 0x0F]++;    \
-                break;                                              \
-            case 0xB2:                                              \
-                used = (_regs)->imaps.imapb2[(_inst)[1]]++;           \
-                break;                                              \
-            case 0xB3:                                              \
-                used = (_regs)->imaps.imapb3[(_inst)[1]]++;           \
-                break;                                              \
-            case 0xB9:                                              \
-                used = (_regs)->imaps.imapb9[(_inst)[1]]++;           \
-                break;                                              \
-            case 0xC0:                                              \
-                used = (_regs)->imaps.imapc0[(_inst)[1] & 0x0F]++;    \
-                break;                                              \
-            case 0xC2:                                              \
-                used = (_regs)->imaps.imapc2[(_inst)[1] & 0x0F]++;    \
-                break;                                              \
-            case 0xC4:                                              \
-                used = (_regs)->imaps.imapc4[(_inst)[1] & 0x0F]++;    \
-                break;                                              \
-            case 0xC6:                                              \
-                used = (_regs)->imaps.imapc6[(_inst)[1] & 0x0F]++;    \
-                break;                                              \
-            case 0xC8:                                              \
-                used = (_regs)->imaps.imapc8[(_inst)[1] & 0x0F]++;    \
-                break;                                              \
-            case 0xE3:                                              \
-                used = (_regs)->imaps.imape3[(_inst)[5]]++;           \
-                break;                                              \
-            case 0xE4:                                              \
-                used = (_regs)->imaps.imape4[(_inst)[1]]++;           \
-                break;                                              \
-            case 0xE5:                                              \
-                used = (_regs)->imaps.imape5[(_inst)[1]]++;           \
-                break;                                              \
-            case 0xE6:                                              \
-                if (sysblk.arch_mode == ARCH_900_IDX)               \
-                    used = (_regs)->imaps.imape6[(_inst)[5]]++;       \
-                else                                                \
-                    used = (_regs)->imaps.imape6[(_inst)[1]]++;       \
-                break;                                              \
-            case 0xE7:                                              \
-                used = (_regs)->imaps.imape7[(_inst)[5]]++;           \
-                break;                                              \
-            case 0xEB:                                              \
-                used = (_regs)->imaps.imapeb[(_inst)[5]]++;           \
-                break;                                              \
-            case 0xEC:                                              \
-                used = (_regs)->imaps.imapec[(_inst)[5]]++;           \
-                break;                                              \
-            case 0xED:                                              \
-                used = (_regs)->imaps.imaped[(_inst)[5]]++;           \
-                break;                                              \
-            default:                                                \
-                used = (_regs)->imaps.imapxx[(_inst)[0]]++;           \
-            }                                                       \
-                                                                    \
-            if (!used)                                              \
-            {                                                       \
-                /* "%s" */                                          \
-                WRMSG( HHC02292, "I", "First use" );                \
-                ARCH_DEP( display_inst )( (_regs), (_inst) );       \
-            }                                                       \
-        }                                                           \
-    } while (0)
+/* Clock used to time instructions: the raw Time Stamp Counter on    */
+/* x86 hosts, otherwise a monotonic nanosecond clock.                */
+
+#if defined( _M_X64 ) || defined( _M_IX86 ) || defined( _GCC_SSE2_ )
+
+  #define ICOUNT_UNITS      "cycles"
+  #define ICOUNT_CLOCK()    ((U64) __rdtsc())
+
+#else
+
+  #define ICOUNT_UNITS      "nsecs"
+  #define ICOUNT_CLOCK()    icount_clock()
+
+  static inline U64 icount_clock()
+  {
+      struct timespec ts;
+      clock_gettime( CLOCK_MONOTONIC, &ts );
+      return ((U64) ts.tv_sec * 1000000000ULL) + (U64) ts.tv_nsec;
+  }
+
+#endif
+
+/* PROGRAMMING NOTE: BEG_COUNT_INSTR declares local variables that   */
+/* END_COUNT_INSTR then uses, so both must be in the same block. The */
+/* counter index MUST be saved by BEG_COUNT_INSTR: '_inst' is often  */
+/* 'regs->ip', which points to the NEXT instruction by the time that */
+/* END_COUNT_INSTR is reached. An index of -1 means counting was not */
+/* enabled when the instruction began, so there's no start time.     */
+
+/* The clock is read last, so that our own overhead isn't timed.     */
+
+#define BEG_COUNT_INSTR( _inst, _regs )                              \
+    int  icount_idx = -1;                                            \
+    U64  icount_beg = 0;                                             \
+    if (sysblk.icount)                                               \
+    {                                                                \
+        const HASH icount_hash = sysblk.hash_table[ (_inst)[0] ];    \
+        icount_idx = icount_hash.base                                \
+            + ((_inst)[ icount_hash.pos ] & icount_hash.mask);       \
+        if (!(_regs)->icount_num[ icount_idx ]++)                    \
+        {                                                            \
+            /* "%s" */                                               \
+            WRMSG( HHC02292, "I", "First use" );                     \
+            ARCH_DEP( display_inst )( (_regs), (_inst) );            \
+        }                                                            \
+        icount_beg = ICOUNT_CLOCK();                                 \
+    }
+
+#define END_COUNT_INSTR( _regs )                                     \
+    if (icount_idx >= 0)                                             \
+        (_regs)->icount_time[ icount_idx ] += ICOUNT_CLOCK() - icount_beg
 
 #else // !defined( OPTION_INSTR_COUNT_AND_TIME )
 
-#define BEG_COUNT_INSTR(_inst, _regs)
+#define BEG_COUNT_INSTR( _inst, _regs )
+#define END_COUNT_INSTR( _regs )
 
-#endif // defined( OPTION_INSTR_COUNT_AND_TIME )
-
-#if defined( OPTION_INSTR_COUNT_AND_TIME )
-/*            struct timeval end_time;                                \
-            struct timeval dur;                                     \
-            U64 elapsed_usecs;                                      \
-                                                                    \
-            gettimeofday(&end_time, NULL);                          \
-            timeval_subtract(&(_regs)->start_time, &end_time, &dur);  \
-            elapsed_usecs = (dur.tv_sec * 1000000) + dur.tv_usec;   \
-            */
-
-#define END_COUNT_INSTR(_inst, _regs)                               \
-    do                                                              \
-    {                                                               \
-        if (sysblk.icount)                                          \
-        {                                                           \
-            U64 end_time;                                           \
-            QueryPerformanceCounter((LARGE_INTEGER *)&end_time);                     \
-            U64 elapsed_usecs = end_time - (_regs)->start_time;     \
-            switch ((_inst)[0]) {                                   \
-            case 0x01:                                              \
-                (_regs)->imaps.imap01T[(_inst)[1]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xA4:                                              \
-                (_regs)->imaps.imapa4T[(_inst)[1]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xA5:                                              \
-                (_regs)->imaps.imapa5T[(_inst)[1] & 0x0F]+=elapsed_usecs;   \
-                break;                                              \
-            case 0xA6:                                              \
-                (_regs)->imaps.imapa6T[(_inst)[1]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xA7:                                              \
-                (_regs)->imaps.imapa7T[(_inst)[1] & 0x0F]+=elapsed_usecs;   \
-                break;                                              \
-            case 0xB2:                                              \
-                (_regs)->imaps.imapb2T[(_inst)[1]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xB3:                                              \
-                (_regs)->imaps.imapb3T[(_inst)[1]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xB9:                                              \
-                (_regs)->imaps.imapb9T[(_inst)[1]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xC0:                                              \
-                (_regs)->imaps.imapc0T[(_inst)[1] & 0x0F]+=elapsed_usecs;   \
-                break;                                              \
-            case 0xC2:                                              \
-                (_regs)->imaps.imapc2T[(_inst)[1] & 0x0F]+=elapsed_usecs;   \
-                break;                                              \
-            case 0xC4:                                              \
-                (_regs)->imaps.imapc4T[(_inst)[1] & 0x0F]+=elapsed_usecs;   \
-                break;                                              \
-            case 0xC6:                                              \
-                (_regs)->imaps.imapc6T[(_inst)[1] & 0x0F]+=elapsed_usecs;   \
-                break;                                              \
-            case 0xC8:                                              \
-                (_regs)->imaps.imapc8T[(_inst)[1] & 0x0F]+=elapsed_usecs;   \
-                break;                                              \
-            case 0xE3:                                              \
-                (_regs)->imaps.imape3T[(_inst)[5]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xE4:                                              \
-                (_regs)->imaps.imape4T[(_inst)[1]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xE5:                                              \
-                (_regs)->imaps.imape5T[(_inst)[1]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xE6:                                              \
-                (_regs)->imaps.imape6T[(_inst)[5]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xE7:                                              \
-                (_regs)->imaps.imape7T[(_inst)[5]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xEB:                                              \
-                (_regs)->imaps.imapebT[(_inst)[5]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xEC:                                              \
-                (_regs)->imaps.imapecT[(_inst)[5]]+=elapsed_usecs;    \
-                break;                                              \
-            case 0xED:                                              \
-                (_regs)->imaps.imapedT[(_inst)[5]]+=elapsed_usecs;    \
-                break;                                              \
-            default:                                                \
-                (_regs)->imaps.imapxxT[(_inst)[0]]+=elapsed_usecs;    \
-            }                                                       \
-        }                                                           \
-    } while (0)
-
-
-#else // !defined( OPTION_INSTR_COUNT_AND_TIME )
-#define END_COUNT_INSTR(_inst, _regs)
 #endif // defined( OPTION_INSTR_COUNT_AND_TIME )
 
 
@@ -1497,7 +1368,7 @@ do {                                                                  \
     FOOTPRINT( (_ip), (_regs) );                                      \
     BEG_COUNT_INSTR( (_ip), (_regs) );                                \
     (_oct)[ fetch_hw( (_ip) )]( (_ip), (_regs) );                     \
-    END_COUNT_INSTR( (_ip), (_regs) );                                \
+    END_COUNT_INSTR( (_regs) );                                       \
 } while (0)
 
 #if defined( FEATURE_073_TRANSACT_EXEC_FACILITY )
@@ -1509,7 +1380,7 @@ do {                                                                  \
       FOOTPRINT( (_ip), (_regs) );                                    \
       BEG_COUNT_INSTR( (_ip), (_regs) );                              \
       (_oct)[ fetch_hw( (_ip) )]( (_ip), (_regs) );                   \
-      END_COUNT_INSTR( (_ip), (_regs) );                              \
+      END_COUNT_INSTR( (_regs) );                                     \
   } while (0)
 
   #undef  TXF_UNROLLED_EXECUTE
