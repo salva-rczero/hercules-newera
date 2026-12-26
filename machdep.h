@@ -972,8 +972,14 @@ inline int cmpxchg16(U64 *old1, U64 *old2, U64 new1, U64 new2, volatile void *pt
 /*                      Hardware Sync                                */
 /*-------------------------------------------------------------------*/
 #if defined( _MSVC_ )
-  #pragma intrinsic                ( _mm_mfence )
-  #define HARDWARE_SYNC()            _mm_mfence()
+  #if defined( _M_X64 )
+    /* A locked instruction: also a full barrier, but much faster than mfence */
+    #pragma intrinsic                ( __faststorefence )
+    #define HARDWARE_SYNC()            __faststorefence()
+  #else
+    #pragma intrinsic                ( _mm_mfence )
+    #define HARDWARE_SYNC()            _mm_mfence()
+  #endif
 #else // gcc presumed
   #define HARDWARE_SYNC()           __sync_synchronize()
 #endif // (which compiler)

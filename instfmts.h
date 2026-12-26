@@ -809,13 +809,8 @@
     if (( _b2 ))                                                    \
         (_effective_addr2) += (_regs)->GR(( _b2 ));                 \
                                                                     \
-    if (unlikely((_inst)[4]))       /* long displacement?  */       \
-    {                                                               \
-        disp2 |= (_inst[4] << 12);                                  \
-                                                                    \
-        if (disp2 & 0x80000)        /* high order bit on?  */       \
-            disp2 |= 0xfff00000;    /* make disp2 negative */       \
-    }                                                               \
+    /* Long displacement: DH is the signed high order part */           \
+    disp2 |= (S32)(S8)(_inst)[4] * 4096;                                \
                                                                     \
     (_effective_addr2) += disp2;                                    \
                                                                     \
@@ -886,13 +881,8 @@
     if (( _b2 ))                                                    \
         (_effective_addr2) += (_regs)->GR(( _b2 ));                 \
                                                                     \
-    if (unlikely((_inst)[4]))       /* long displacement?  */       \
-    {                                                               \
-        disp2 |= (_inst[4] << 12);                                  \
-                                                                    \
-        if (disp2 & 0x80000)        /* high order bit on?  */       \
-            disp2 |= 0xfff00000;    /* make disp2 negative */       \
-    }                                                               \
+    /* Long displacement: DH is the signed high order part */           \
+    disp2 |= (S32)(S8)(_inst)[4] * 4096;                                \
                                                                     \
     (_effective_addr2) += disp2;                                    \
                                                                     \
@@ -950,13 +940,8 @@
     (_x2) = (temp >> 16) & 0xf;                                     \
     (_r1) = (temp >> 20) & 0xf;                                     \
                                                                     \
-    if (unlikely((_inst)[4]))       /* long displacement?  */       \
-    {                                                               \
-        disp2 |= (_inst[4] << 12);                                  \
-                                                                    \
-        if (disp2 & 0x80000)        /* high order bit on?  */       \
-            disp2 |= 0xfff00000;    /* make disp2 negative */       \
-    }                                                               \
+    /* Long displacement: DH is the signed high order part */           \
+    disp2 |= (S32)(S8)(_inst)[4] * 4096;                                \
                                                                     \
     (_dx2) = disp2;                                                 \
                                                                     \
@@ -1106,13 +1091,8 @@
     if (( _b2 ))                                                    \
         _effective_addr2 += (_regs)->GR(( _b2 ));                   \
                                                                     \
-    if (unlikely((_inst)[4]))       /* long displacement?  */       \
-    {                                                               \
-        disp2 |= (_inst[4] << 12);                                  \
-                                                                    \
-        if (disp2 & 0x80000)        /* high order bit on?  */       \
-            disp2 |= 0xfff00000;    /* make disp2 negative */       \
-    }                                                               \
+    /* Long displacement: DH is the signed high order part */           \
+    disp2 |= (S32)(S8)(_inst)[4] * 4096;                                \
                                                                     \
     (_effective_addr2) += disp2;                                    \
                                                                     \
@@ -1571,13 +1551,8 @@
     if (( _b1 ))                                                    \
         (_effective_addr1) += (_regs)->GR(( _b1 ));                 \
                                                                     \
-    if (unlikely((_inst)[4]))       /* long displacement?  */       \
-    {                                                               \
-        disp |= (_inst[4] << 12);                                   \
-                                                                    \
-        if (disp & 0x80000)        /* high order bit on? */         \
-            disp |= 0xfff00000;    /* make disp negative */         \
-    }                                                               \
+    /* Long displacement: DH is the signed high order part */           \
+    disp |= (S32)(S8)(_inst)[4] * 4096;                                 \
                                                                     \
     (_effective_addr1) += disp;                                     \
     (_effective_addr1) &= ADDRESS_MAXWRAP(( _regs ));               \

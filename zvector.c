@@ -1643,6 +1643,24 @@ DEF_INST( vector_isolate_string )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    if (m3 <= 2)
+    {
+        const __m128i a = regs->VR_V( v2 );
+        const int z = zv_first( zv_cmpeq( a, _mm_setzero_si128(), m3 ));
+        const __m128i zindex = _mm_set_epi8( 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 );
+
+        /* Keep only the bytes to the left of the first zero element */
+        regs->VR_V( v1 ) = _mm_and_si128( a, _mm_cmpgt_epi8( _mm_set1_epi8( (char) z ), zindex ));
+
+        if (m5 & 0x1)
+            regs->psw.cc = z < 16 ? 0 : 3;
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
+
 #define M5_CS ((m5 & 0x1) != 0)  // Condition Code Set
 
     switch (m3)
@@ -2783,6 +2801,24 @@ DEF_INST( vector_find_element_equal )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    if (m4 <= 2 && !(m5 & 0xc))
+    {
+        const __m128i a = regs->VR_V( v2 );
+        const int e = zv_first( zv_cmpeq( a, regs->VR_V( v3 ), m4 ));
+        const int z = (m5 & 0x2) ? zv_first( zv_cmpeq( a, _mm_setzero_si128(), m4 )) : 16;
+
+        regs->VR_D( v1, 0 ) = min( e, z );
+        regs->VR_D( v1, 1 ) = 0;
+
+        if (m5 & 0x1)
+            regs->psw.cc = z < 16 ? (z <= e ? 0 : 2) : (e < 16 ? 1 : 3);
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
+
 #define M5_RE ((m5 & 0xc) != 0) // Reserved
 #define M5_ZS ((m5 & 0x2) != 0) // Zero Search
 #define M5_CS ((m5 & 0x1) != 0) // Condition Code Set
@@ -2923,6 +2959,32 @@ DEF_INST( vector_find_element_not_equal )
     VRR_B( inst, regs, v1, v2, v3, m4, m5 );
 
     ZVECTOR_CHECK( regs );
+
+#if defined( ZV_SIMD )
+    if (m4 <= 2 && !(m5 & 0xc))
+    {
+        const __m128i a = regs->VR_V( v2 );
+        const __m128i b = regs->VR_V( v3 );
+        const int n = zv_first( _mm_xor_si128( zv_cmpeq( a, b, m4 ), zv_ones() ));
+        const int z = (m5 & 0x2) ? zv_first( zv_cmpeq( a, _mm_setzero_si128(), m4 )) : 16;
+
+        if (m5 & 0x1)
+        {
+            if (z < n)
+                regs->psw.cc = 0;
+            else if (n == 16)
+                regs->psw.cc = 3;
+            else /* Low if first different element is also the first low one */
+                regs->psw.cc = zv_first( zv_cmpgtu( b, a, m4 )) == n ? 1 : 2;
+        }
+
+        regs->VR_D( v1, 0 ) = min( n, z );
+        regs->VR_D( v1, 1 ) = 0;
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
 
 #define M5_RE ((m5 & 0xc) != 0) // Reserved
 #define M5_ZS ((m5 & 0x2) != 0) // Zero Search
@@ -4340,6 +4402,70 @@ DEF_INST( vector_string_range_compare )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    if (m5 <= 2)
+    {
+        const __m128i a = regs->VR_V( v2 );
+        __m128i res  = _mm_setzero_si128();
+        __m128i zero = _mm_setzero_si128();
+        __m128i lim1, lim2;
+        U32     rctl1, rctl2;
+
+        for (i=0; i < (16 >> m5); i += 2)
+        {
+            switch (m5)
+            {
+            case 0:
+                rctl1 = regs->VR_B( v4, i   ) >> 5;
+                rctl2 = regs->VR_B( v4, i+1 ) >> 5;
+                lim1 = _mm_set1_epi8( (char) regs->VR_B( v3, i   ));
+                lim2 = _mm_set1_epi8( (char) regs->VR_B( v3, i+1 ));
+                break;
+            case 1:
+                rctl1 = regs->VR_H( v4, i   ) >> 13;
+                rctl2 = regs->VR_H( v4, i+1 ) >> 13;
+                lim1 = _mm_set1_epi16( (short) regs->VR_H( v3, i   ));
+                lim2 = _mm_set1_epi16( (short) regs->VR_H( v3, i+1 ));
+                break;
+            default:
+                rctl1 = regs->VR_F( v4, i   ) >> 29;
+                rctl2 = regs->VR_F( v4, i+1 ) >> 29;
+                lim1 = _mm_set1_epi32( (int) regs->VR_F( v3, i   ));
+                lim2 = _mm_set1_epi32( (int) regs->VR_F( v3, i+1 ));
+                break;
+            }
+
+            if (rctl1 && rctl2)   /* (else never true) */
+                res = _mm_or_si128( res, _mm_and_si128( zv_range( a, lim1, rctl1, m5 ),
+                                                        zv_range( a, lim2, rctl2, m5 )));
+        }
+
+        if (m6 & 0x8)           /* Invert result */
+            res = _mm_xor_si128( res, zv_ones() );
+
+        if (m6 & 0x2)           /* Zero search */
+            zero = zv_cmpeq( a, zero, m5 );
+
+        lxt1 = zv_first( res  );
+        lxt2 = zv_first( zero );
+
+        if (m6 & 0x4)           /* Result type */
+            regs->VR_V( v1 ) = res;
+        else
+        {
+            regs->VR_D( v1, 0 ) = min( lxt1, lxt2 );
+            regs->VR_D( v1, 1 ) = 0;
+        }
+
+        if (m6 & 0x1)           /* Condition code set */
+            regs->psw.cc = lxt2 == 16 ? (lxt1 == 16 ? 3 : 1)
+                                      : (lxt1 < lxt2 ? 2 : 0);
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
+
 #define M6_IN ((m6 & 0x8) != 0) // Invert Result
 #define M6_RT ((m6 & 0x4) != 0) // Result Type
 #define M6_ZS ((m6 & 0x2) != 0) // Zero Search
@@ -4758,8 +4884,10 @@ vector_string_search_end:
 DEF_INST( vector_permute )
 {
     int     v1, v2, v3, v4, m5, m6;
+#if !defined( ZV_SIMD )
     int     i, j;
     SV      temp;
+#endif
 
     VRR_E( inst, regs, v1, v2, v3, v4, m5, m6 );
 
@@ -4769,6 +4897,20 @@ DEF_INST( vector_permute )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    {
+        /* Host byte index = 15 - z byte index; bit x'10' selects v3 */
+        const __m128i idx = regs->VR_V( v4 );
+        const __m128i ctl = _mm_andnot_si128( idx, _mm_set1_epi8( 0x0F ));
+
+        regs->VR_V( v1 ) = _mm_blendv_epi8
+        (
+            _mm_shuffle_epi8( regs->VR_V( v2 ), ctl ),
+            _mm_shuffle_epi8( regs->VR_V( v3 ), ctl ),
+            _mm_slli_epi16( idx, 3 )
+        );
+    }
+#else
     SV_D( temp, 0 ) = regs->VR_D( v2, 0 );
     SV_D( temp, 1 ) = regs->VR_D( v2, 1 );
     SV_D( temp, 2 ) = regs->VR_D( v3, 0 );
@@ -4778,6 +4920,7 @@ DEF_INST( vector_permute )
         j = regs->VR_B(v4, i) & 0x1f;
         regs->VR_B(v1, i) = SV_B( temp, j );
     }
+#endif
 
     ZVECTOR_END( regs );
 }
@@ -6447,6 +6590,18 @@ DEF_INST( vector_galois_field_multiply_sum )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    {
+        __m128i res;
+        if (zv_gfm( regs->VR_V( v2 ), regs->VR_V( v3 ), m4, &res ))
+        {
+            regs->VR_V( v1 ) = res;
+            ZVECTOR_END( regs );
+            return;
+        }
+    }
+#endif
+
     switch (m4)
     {
     case 0:         /* Byte */
@@ -6649,6 +6804,18 @@ DEF_INST( vector_galois_field_multiply_sum_and_accumulate )
     UNREFERENCED( m6 );
 
     ZVECTOR_CHECK( regs );
+
+#if defined( ZV_SIMD )
+    {
+        __m128i res;
+        if (zv_gfm( regs->VR_V( v2 ), regs->VR_V( v3 ), m5, &res ))
+        {
+            regs->VR_V( v1 ) = _mm_xor_si128( res, regs->VR_V( v4 ));
+            ZVECTOR_END( regs );
+            return;
+        }
+    }
+#endif
 
     switch (m5)
     {
@@ -7800,6 +7967,21 @@ DEF_INST( vector_compare_equal )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    if (m4 <= 3)
+    {
+        const __m128i res = zv_cmpeq( regs->VR_V( v2 ), regs->VR_V( v3 ), m4 );
+
+        regs->VR_V( v1 ) = res;
+
+        if (m5 & 0x1)
+            regs->psw.cc = zv_cmpcc( res );
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
+
 #define M5_CS ((m5 & 0x1) != 0) // Condition Code Set
 
     if ( m4 == 4 && !FACILITY_ENABLED( 198_VECTOR_ENH_3, regs ) )
@@ -7901,6 +8083,21 @@ DEF_INST( vector_compare_high_logical )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    if (m4 <= 3)
+    {
+        const __m128i res = zv_cmpgtu( regs->VR_V( v2 ), regs->VR_V( v3 ), m4 );
+
+        regs->VR_V( v1 ) = res;
+
+        if (m5 & 0x1)
+            regs->psw.cc = zv_cmpcc( res );
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
+
 #define M5_CS ((m5 & 0x1) != 0) // Condition Code Set
 
     if ( m4 == 4 && !FACILITY_ENABLED( 198_VECTOR_ENH_3, regs ) )
@@ -8001,6 +8198,21 @@ DEF_INST( vector_compare_high )
     VRR_B( inst, regs, v1, v2, v3, m4, m5 );
 
     ZVECTOR_CHECK( regs );
+
+#if defined( ZV_SIMD )
+    if (m4 <= 3)
+    {
+        const __m128i res = zv_cmpgt( regs->VR_V( v2 ), regs->VR_V( v3 ), m4 );
+
+        regs->VR_V( v1 ) = res;
+
+        if (m5 & 0x1)
+            regs->psw.cc = zv_cmpcc( res );
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
 
 #define M5_CS ((m5 & 0x1) != 0) // Condition Code Set
 
@@ -8107,6 +8319,19 @@ DEF_INST( vector_minimum_logical )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    if (m4 <= 3)
+    {
+        const __m128i a = regs->VR_V( v2 );
+        const __m128i b = regs->VR_V( v3 );
+
+        regs->VR_V( v1 ) = _mm_blendv_epi8( a, b, zv_cmpgtu( a, b, m4 ));
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
+
     if ( m4 == 4 && !FACILITY_ENABLED( 198_VECTOR_ENH_3, regs ) )
             ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
@@ -8164,6 +8389,19 @@ DEF_INST( vector_maximum_logical )
     UNREFERENCED( m6 );
 
     ZVECTOR_CHECK( regs );
+
+#if defined( ZV_SIMD )
+    if (m4 <= 3)
+    {
+        const __m128i a = regs->VR_V( v2 );
+        const __m128i b = regs->VR_V( v3 );
+
+        regs->VR_V( v1 ) = _mm_blendv_epi8( a, b, zv_cmpgtu( b, a, m4 ));
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
 
     if ( m4 == 4 && !FACILITY_ENABLED( 198_VECTOR_ENH_3, regs ) )
             ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
@@ -8223,6 +8461,19 @@ DEF_INST( vector_minimum )
 
     ZVECTOR_CHECK( regs );
 
+#if defined( ZV_SIMD )
+    if (m4 <= 3)
+    {
+        const __m128i a = regs->VR_V( v2 );
+        const __m128i b = regs->VR_V( v3 );
+
+        regs->VR_V( v1 ) = _mm_blendv_epi8( a, b, zv_cmpgt( a, b, m4 ));
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
+
     if ( m4 == 4 && !FACILITY_ENABLED( 198_VECTOR_ENH_3, regs ) )
             ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );
 
@@ -8279,6 +8530,19 @@ DEF_INST( vector_maximum )
     UNREFERENCED( m6 );
 
     ZVECTOR_CHECK( regs );
+
+#if defined( ZV_SIMD )
+    if (m4 <= 3)
+    {
+        const __m128i a = regs->VR_V( v2 );
+        const __m128i b = regs->VR_V( v3 );
+
+        regs->VR_V( v1 ) = _mm_blendv_epi8( a, b, zv_cmpgt( b, a, m4 ));
+
+        ZVECTOR_END( regs );
+        return;
+    }
+#endif
 
     if ( m4 == 4 && !FACILITY_ENABLED( 198_VECTOR_ENH_3, regs ) )
             ARCH_DEP( program_interrupt )( regs, PGM_SPECIFICATION_EXCEPTION );

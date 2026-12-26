@@ -501,6 +501,19 @@ typedef int CMPFUNC(const void*, const void*);
 #define RELEASE_MAINLOCK(_regs) RELEASE_MAINLOCK_UNCONDITIONAL((_regs))
 
 /*-------------------------------------------------------------------*/
+/*      HOT_INLINE: inline functions of the storage access path      */
+/*-------------------------------------------------------------------*/
+/* MSVC treats 'inline' as a mere hint, and did not inline maddr_l,  */
+/* vfetch8, etc: each guest storage access was several nested calls. */
+/*-------------------------------------------------------------------*/
+
+#if defined( _MSVC_ )
+  #define HOT_INLINE    __forceinline
+#else
+  #define HOT_INLINE    inline
+#endif
+
+/*-------------------------------------------------------------------*/
 /*      Obtain/Release crwlock                                       */
 /*      crwlock can be obtained by any thread                        */
 /*-------------------------------------------------------------------*/

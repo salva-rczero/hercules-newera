@@ -176,6 +176,13 @@ inline void concpy( REGS* regs, void* d, void* s, int n )
     BYTE* u8s = (BYTE*)s;
     ptrdiff_t d1;
 
+    /* Propagate one byte: the usual way of clearing a storage area */
+    if (u8d == u8s + 1)
+    {
+        memset( u8d, *u8s, n );
+        return;
+    }
+
     /* Copy until ready or 8 byte integral boundary */
     while (n && ((uintptr_t) u8d & 7))
     {
@@ -215,6 +222,28 @@ inline void concpy( REGS* regs, void* d, void* s, int n )
     /* Copy double words on enough length and src - dst distance */
     if (n && (d1 = u8d - u8s, d1 > 7 || d1 < -7))
     {
+#if defined( _M_X64 ) || defined( __SSE2__ )
+        /* Two at a time if possible: the destination is aligned and,
+           should the source cross a cache line, it does so between
+           doublewords, so each doubleword is still copied as a unit */
+        if (n >= 32 && (d1 > 15 || d1 < -15))
+        {
+            if ((uintptr_t) u8d & 15)
+            {
+                store_dw_noswap( u8d, fetch_dw_noswap( u8s ));
+                u8d += 8;
+                u8s += 8;
+                n -= 8;
+            }
+            while (n > 15)
+            {
+                _mm_store_si128( (__m128i*) u8d, _mm_loadu_si128( (const __m128i*) u8s ));
+                u8d += 16;
+                u8s += 16;
+                n -= 16;
+            }
+        }
+#endif
         while(n > 7)
         {
             store_dw_noswap( u8d, fetch_dw_noswap( u8s ));
@@ -602,7 +631,7 @@ int     len2;                           /* Length to end of page     */
 /*      causes an addressing, translation, or protection             */
 /*      exception, and in this case the function does not return.    */
 /*-------------------------------------------------------------------*/
-inline void ARCH_DEP( vstoreb )( BYTE value, VADR addr, int arn, REGS* regs )
+HOT_INLINE void ARCH_DEP( vstoreb )( BYTE value, VADR addr, int arn, REGS* regs )
 {
 BYTE   *main1;                          /* Mainstor address          */
 
@@ -614,7 +643,7 @@ BYTE   *main1;                          /* Mainstor address          */
 /*-------------------------------------------------------------------*/
 /* vstore2 accelerator - Simple case only (better inline candidate)  */
 /*-------------------------------------------------------------------*/
-inline void ARCH_DEP( vstore2 )( U16 value, VADR addr, int arn, REGS* regs )
+HOT_INLINE void ARCH_DEP( vstore2 )( U16 value, VADR addr, int arn, REGS* regs )
 {
     /* Most common case : Aligned & not crossing page boundary */
     if (likely(!((VADR_L)addr & 1)
@@ -632,7 +661,7 @@ inline void ARCH_DEP( vstore2 )( U16 value, VADR addr, int arn, REGS* regs )
 /*-------------------------------------------------------------------*/
 /* vstore4 accelerator - Simple case only (better inline candidate)  */
 /*-------------------------------------------------------------------*/
-inline void ARCH_DEP( vstore4 )( U32 value, VADR addr, int arn, REGS* regs )
+HOT_INLINE void ARCH_DEP( vstore4 )( U32 value, VADR addr, int arn, REGS* regs )
 {
     /* Most common case : Aligned & not crossing page boundary */
     if (likely(!((VADR_L)addr & 0x03))
@@ -650,7 +679,7 @@ inline void ARCH_DEP( vstore4 )( U32 value, VADR addr, int arn, REGS* regs )
 /*-------------------------------------------------------------------*/
 /* vstore8 accelerator - Simple case only (better inline candidate)  */
 /*-------------------------------------------------------------------*/
-inline void ARCH_DEP( vstore8 )( U64 value, VADR addr, int arn, REGS* regs )
+HOT_INLINE void ARCH_DEP( vstore8 )( U64 value, VADR addr, int arn, REGS* regs )
 {
 #if defined( OPTION_SINGLE_CPU_DW ) && defined( ASSIST_STORE_DW )
     /* Check alignment. If aligned then we are guaranteed
@@ -691,7 +720,7 @@ inline void ARCH_DEP( vstore8 )( U64 value, VADR addr, int arn, REGS* regs )
 /*-------------------------------------------------------------------*/
 /* vstore16 accelerator - Simple case only (better inline candidate) */
 /*-------------------------------------------------------------------*/
-inline void ARCH_DEP( vstore16 )( QW value, VADR addr, int arn, REGS* regs )
+HOT_INLINE void ARCH_DEP( vstore16 )( QW value, VADR addr, int arn, REGS* regs )
 {
 #if defined( OPTION_SINGLE_CPU_DW ) && defined( ASSIST_STORE_DW )
     /* Check alignment. If aligned then we are guaranteed
@@ -780,7 +809,7 @@ int     len2;                           /* Length to copy on page    */
 /*      causes an addressing, translation, or fetch protection       */
 /*      exception, and in this case the function does not return.    */
 /*-------------------------------------------------------------------*/
-inline BYTE ARCH_DEP( vfetchb )( VADR addr, int arn, REGS* regs )
+HOT_INLINE BYTE ARCH_DEP( vfetchb )( VADR addr, int arn, REGS* regs )
 {
 BYTE   *mn;                             /* Main storage address      */
 
@@ -792,7 +821,7 @@ BYTE   *mn;                             /* Main storage address      */
 /*-------------------------------------------------------------------*/
 /* vfetch2 accelerator - Simple case only (better inline candidate)  */
 /*-------------------------------------------------------------------*/
-inline U16 ARCH_DEP( vfetch2 )( VADR addr, int arn, REGS* regs )
+HOT_INLINE U16 ARCH_DEP( vfetch2 )( VADR addr, int arn, REGS* regs )
 {
     if (likely(!((VADR_L)addr & 0x01))
         || (((VADR_L)addr & PAGEFRAME_BYTEMASK) != PAGEFRAME_BYTEMASK ))
@@ -808,7 +837,7 @@ inline U16 ARCH_DEP( vfetch2 )( VADR addr, int arn, REGS* regs )
 /*-------------------------------------------------------------------*/
 /* vfetch4 accelerator - Simple case only (better inline candidate)  */
 /*-------------------------------------------------------------------*/
-inline U32 ARCH_DEP( vfetch4 )( VADR addr, int arn, REGS* regs )
+HOT_INLINE U32 ARCH_DEP( vfetch4 )( VADR addr, int arn, REGS* regs )
 {
     if ((likely(!((VADR_L)addr & 0x03))
         || (((VADR_L)addr & PAGEFRAME_BYTEMASK) <= (PAGEFRAME_BYTEMASK-3) )))
@@ -824,7 +853,7 @@ inline U32 ARCH_DEP( vfetch4 )( VADR addr, int arn, REGS* regs )
 /*-------------------------------------------------------------------*/
 /* vfetch8 accelerator - Simple case only (better inline candidate)  */
 /*-------------------------------------------------------------------*/
-inline U64 ARCH_DEP( vfetch8 )( VADR addr, int arn, REGS* regs )
+HOT_INLINE U64 ARCH_DEP( vfetch8 )( VADR addr, int arn, REGS* regs )
 {
 #if defined( OPTION_SINGLE_CPU_DW ) && defined( ASSIST_STORE_DW )
     if(likely(!((VADR_L)addr & 0x07)))
@@ -855,7 +884,7 @@ inline U64 ARCH_DEP( vfetch8 )( VADR addr, int arn, REGS* regs )
 /*-------------------------------------------------------------------*/
 /* vfetch16 accelerator - Simple case only (better inline candidate) */
 /*-------------------------------------------------------------------*/
-inline QW ARCH_DEP( vfetch16 )( VADR addr, int arn, REGS* regs )
+HOT_INLINE QW ARCH_DEP( vfetch16 )( VADR addr, int arn, REGS* regs )
 {
 #if defined( OPTION_SINGLE_CPU_DW ) && defined( ASSIST_STORE_DW )
     if(likely(!((VADR_L)addr & 0x0F)))

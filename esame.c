@@ -3262,21 +3262,19 @@ int     r1;                             /* Register number           */
 int     opcd;                           /* Opcode                    */
 U16     i2;                             /* 16-bit operand values     */
 U16     h1;                             /* 16-bit operand values     */
-U16     h2;                             /* 16-bit operand values     */
 
     RI(inst, regs, r1, opcd, i2);
 
     /* AND register bits 0-15 with immediate operand */
     h1 = i2 & regs->GR_HHH(r1);
 
-    /* Isolate leftmost bit of immediate operand */
-    for ( h2 = 0x8000; h2 != 0 && (h2 & i2) == 0; h2 >>= 1 );
-
-    /* Set condition code according to result */
+    /* Set condition code according to result. Note that the leftmost
+       bit of i2 is either in h1 or else in the bits of i2 that aren't
+       in h1, and whichever of them has it is the greater of the two. */
     regs->psw.cc =
             ( h1 == 0 ) ? 0 :           /* result all zeroes */
             ( h1 == i2) ? 3 :           /* result all ones   */
-            ((h1 & h2) == 0) ? 1 :      /* leftmost bit zero */
+            ( h1 < (i2 ^ h1)) ? 1 :     /* leftmost bit zero */
             2;                          /* leftmost bit one  */
 
 } /* end DEF_INST(test_under_mask_high_high) */
@@ -3293,21 +3291,19 @@ int     r1;                             /* Register number           */
 int     opcd;                           /* Opcode                    */
 U16     i2;                             /* 16-bit operand values     */
 U16     h1;                             /* 16-bit operand values     */
-U16     h2;                             /* 16-bit operand values     */
 
     RI(inst, regs, r1, opcd, i2);
 
     /* AND register bits 16-31 with immediate operand */
     h1 = i2 & regs->GR_HHL(r1);
 
-    /* Isolate leftmost bit of immediate operand */
-    for ( h2 = 0x8000; h2 != 0 && (h2 & i2) == 0; h2 >>= 1 );
-
-    /* Set condition code according to result */
+    /* Set condition code according to result. Note that the leftmost
+       bit of i2 is either in h1 or else in the bits of i2 that aren't
+       in h1, and whichever of them has it is the greater of the two. */
     regs->psw.cc =
             ( h1 == 0 ) ? 0 :           /* result all zeroes */
             ( h1 == i2) ? 3 :           /* result all ones   */
-            ((h1 & h2) == 0) ? 1 :      /* leftmost bit zero */
+            ( h1 < (i2 ^ h1)) ? 1 :     /* leftmost bit zero */
             2;                          /* leftmost bit one  */
 
 } /* end DEF_INST(test_under_mask_high_low) */
@@ -9200,8 +9196,8 @@ int     n;                              /* Position of leftmost one  */
     else
     {
         /* Find leftmost one */
-        for (mask = 0x8000000000000000ULL, n=0;
-            n < 64 && (op & mask) == 0; n++, mask >>= 1);
+        n = clz_64( op );
+        mask = 0x8000000000000000ULL >> n;
 
         /* Load leftmost one position into R1 register */
         regs->GR_G(r1) = n;

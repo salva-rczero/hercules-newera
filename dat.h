@@ -302,7 +302,7 @@ auth_addr_excp:
 /*     addressing, protection, or translation exception then a       */
 /*     program check is generated and the function does not return.  */
 /*-------------------------------------------------------------------*/
-inline BYTE* ARCH_DEP( maddr_l )
+HOT_INLINE BYTE* ARCH_DEP( maddr_l )
     ( VADR addr, size_t len, const int arn, REGS* regs, const int acctype, const BYTE akey )
 {
     /* Note: ALL of the below conditions must be true for a TLB hit

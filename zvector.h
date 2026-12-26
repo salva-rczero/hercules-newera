@@ -296,6 +296,173 @@ typedef union {
 #endif
 
 /*-------------------------------------------------------------------*/
+/* Host SIMD helpers                                                 */
+/*-------------------------------------------------------------------*/
+/* A vector register is kept as a little endian 128-bit number, so   */
+/* z element 0 is the host's HIGHEST numbered element. 'es' is the   */
+/* element size code: 0=byte, 1=halfword, 2=word, 3=doubleword. It   */
+/* is always tested by the caller.                                   */
+/*-------------------------------------------------------------------*/
+#if defined( FEATURE_V128_SSE )
+
+  #define ZV_SIMD                           /* SIMD versions enabled */
+  #define VR_V(_v)      vfp[(_v)].v         /* As host SIMD vector   */
+
+  #if defined( _MSVC_ ) || defined( __PCLMUL__ )
+    #define ZV_SIMD_CLMUL                   /* (also needs run-time  */
+                                            /* have_PCLMULQDQ test)  */
+  #endif
+
+/* All ones */
+static inline __m128i zv_ones() { return _mm_set1_epi8( -1 ); }
+
+/* Byte index of the first (leftmost) true byte, 16 if none */
+static inline int zv_first( __m128i mask )
+{
+    U32 bits = (U32) _mm_movemask_epi8( mask );
+    return bits ? clz_64( bits ) - 48 : 16;
+}
+
+/* Compare elements: equal */
+static inline __m128i zv_cmpeq( __m128i a, __m128i b, int es )
+{
+    switch (es)
+    {
+        case 0:  return _mm_cmpeq_epi8 ( a, b );
+        case 1:  return _mm_cmpeq_epi16( a, b );
+        case 2:  return _mm_cmpeq_epi32( a, b );
+        default: return _mm_cmpeq_epi64( a, b );
+    }
+}
+
+/* Compare elements: a > b signed */
+static inline __m128i zv_cmpgt( __m128i a, __m128i b, int es )
+{
+    switch (es)
+    {
+        case 0:  return _mm_cmpgt_epi8 ( a, b );
+        case 1:  return _mm_cmpgt_epi16( a, b );
+        case 2:  return _mm_cmpgt_epi32( a, b );
+        default: return _mm_cmpgt_epi64( a, b );
+    }
+}
+
+/* Invert the sign bits: unsigned order becomes signed order */
+static inline __m128i zv_bias( __m128i a, int es )
+{
+    switch (es)
+    {
+        case 0:  return _mm_xor_si128( a, _mm_set1_epi8 ( (char)  0x80   ));
+        case 1:  return _mm_xor_si128( a, _mm_set1_epi16( (short) 0x8000 ));
+        case 2:  return _mm_xor_si128( a, _mm_slli_epi32( zv_ones(), 31  ));
+        default: return _mm_xor_si128( a, _mm_slli_epi64( zv_ones(), 63  ));
+    }
+}
+
+/* Compare elements: a > b unsigned */
+static inline __m128i zv_cmpgtu( __m128i a, __m128i b, int es )
+{
+    return zv_cmpgt( zv_bias( a, es ), zv_bias( b, es ), es );
+}
+
+/* Condition code of a compare: 0=all true, 1=some true, 3=none */
+static inline BYTE zv_cmpcc( __m128i mask )
+{
+    int bits = _mm_movemask_epi8( mask );
+    return bits == 0xFFFF ? 0 : bits ? 1 : 3;
+}
+
+/* VSTRC: compare all elements with a range limit (replicated in b).
+   ctl: 4=equal, 2=low, 1=high */
+static inline __m128i zv_range( __m128i a, __m128i b, U32 ctl, int es )
+{
+    __m128i res = _mm_setzero_si128();
+    if (ctl & 4) res = _mm_or_si128( res, zv_cmpeq ( a, b, es ));
+    if (ctl & 2) res = _mm_or_si128( res, zv_cmpgtu( b, a, es ));
+    if (ctl & 1) res = _mm_or_si128( res, zv_cmpgtu( a, b, es ));
+    return res;
+}
+
+/* VGFM: carryless multiply, and XOR of each even-odd pair */
+static inline __m128i zv_gfm_byte( __m128i a, __m128i b )
+{
+    const __m128i lomask = _mm_set1_epi16( 0x00FF );
+    __m128i a0 = _mm_and_si128( a, lomask ), a1 = _mm_srli_epi16( a, 8 );
+    __m128i b0 = _mm_slli_epi16( b, 8 ),     b1 = _mm_andnot_si128( lomask, b );
+    __m128i acc = _mm_setzero_si128();
+    int i;
+
+    /* From the leftmost bit of the multipliers to the rightmost one */
+    for (i=0; i < 8; i++)
+    {
+        acc = _mm_slli_epi16( acc, 1 );
+        acc = _mm_xor_si128( acc, _mm_and_si128( a0, _mm_srai_epi16( b0, 15 )));
+        acc = _mm_xor_si128( acc, _mm_and_si128( a1, _mm_srai_epi16( b1, 15 )));
+        b0  = _mm_slli_epi16( b0, 1 );
+        b1  = _mm_slli_epi16( b1, 1 );
+    }
+    return acc;
+}
+
+static inline __m128i zv_gfm_half( __m128i a, __m128i b )
+{
+    const __m128i lomask = _mm_set1_epi32( 0x0000FFFF );
+    __m128i a0 = _mm_and_si128( a, lomask ), a1 = _mm_srli_epi32( a, 16 );
+    __m128i b0 = _mm_slli_epi32( b, 16 ),    b1 = _mm_andnot_si128( lomask, b );
+    __m128i acc = _mm_setzero_si128();
+    int i;
+
+    for (i=0; i < 16; i++)
+    {
+        acc = _mm_slli_epi32( acc, 1 );
+        acc = _mm_xor_si128( acc, _mm_and_si128( a0, _mm_srai_epi32( b0, 31 )));
+        acc = _mm_xor_si128( acc, _mm_and_si128( a1, _mm_srai_epi32( b1, 31 )));
+        b0  = _mm_slli_epi32( b0, 1 );
+        b1  = _mm_slli_epi32( b1, 1 );
+    }
+    return acc;
+}
+
+#if defined( ZV_SIMD_CLMUL )
+static inline __m128i zv_gfm_word( __m128i a, __m128i b )
+{
+    const __m128i lomask = _mm_srli_epi64( zv_ones(), 32 );
+    __m128i a0 = _mm_and_si128( a, lomask ), a1 = _mm_srli_epi64( a, 32 );
+    __m128i b0 = _mm_and_si128( b, lomask ), b1 = _mm_srli_epi64( b, 32 );
+    __m128i lo = _mm_xor_si128( _mm_clmulepi64_si128( a0, b0, 0x00 ),
+                                _mm_clmulepi64_si128( a1, b1, 0x00 ));
+    __m128i hi = _mm_xor_si128( _mm_clmulepi64_si128( a0, b0, 0x11 ),
+                                _mm_clmulepi64_si128( a1, b1, 0x11 ));
+    return _mm_unpacklo_epi64( lo, hi );
+}
+
+static inline __m128i zv_gfm_dword( __m128i a, __m128i b )
+{
+    return _mm_xor_si128( _mm_clmulepi64_si128( a, b, 0x00 ),
+                          _mm_clmulepi64_si128( a, b, 0x11 ));
+}
+#endif /* defined( ZV_SIMD_CLMUL ) */
+
+/* Returns false if this element size can't be done here */
+static inline bool zv_gfm( __m128i a, __m128i b, int es, __m128i* res )
+{
+    switch (es)
+    {
+        case 0:  *res = zv_gfm_byte ( a, b ); return true;
+        case 1:  *res = zv_gfm_half ( a, b ); return true;
+#if defined( ZV_SIMD_CLMUL )
+        case 2:  if (!sysblk.have_PCLMULQDQ) return false;
+                 *res = zv_gfm_word ( a, b ); return true;
+        case 3:  if (!sysblk.have_PCLMULQDQ) return false;
+                 *res = zv_gfm_dword( a, b ); return true;
+#endif
+        default: return false;
+    }
+}
+
+#endif /* defined( FEATURE_V128_SSE ) */
+
+/*-------------------------------------------------------------------*/
 /* U128 access helpers                                               */
 /*-------------------------------------------------------------------*/
 #if defined(WORDS_BIGENDIAN)

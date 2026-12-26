@@ -731,6 +731,11 @@ int ARCH_DEP( initial_cpu_reset )( REGS* regs )
     memset ( &regs->psw,           0, sizeof( regs->psw           ));
     memset ( &regs->captured_zpsw, 0, sizeof( regs->captured_zpsw ));
     memset ( &regs->cr_struct,     0, sizeof( regs->cr_struct     ));
+
+    /* Restore the ASD value for real mode, that isn't a real control
+       register: without it, DAT-off accesses would never hit the TLB */
+    regs->CR_G( CR_ASD_REAL ) = TLB_REAL_ASD;
+
     regs->fpc    = 0;
     regs->PX     = 0;
     regs->psw.AMASK_G = AMASK24;

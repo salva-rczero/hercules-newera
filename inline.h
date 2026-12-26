@@ -276,6 +276,15 @@ inline int sub_signed_long( U64* result, U64 op1, U64 op2 )
 /*-------------------------------------------------------------------*/
 inline int mult_logical_long( U64* high, U64* lo, U64 md, U64 mr )
 {
+#if defined( _MSVC_ ) && defined( _M_X64 )
+    U64 h;
+    *lo = _umul128( md, mr, &h );
+    *high = h;
+#elif defined( __SIZEOF_INT128__ )
+    unsigned __int128 product = (unsigned __int128) md * mr;
+    *lo   = (U64)  product;
+    *high = (U64) (product >> 64);
+#else
     int i;
 
     *high = 0; *lo = 0;
@@ -292,6 +301,7 @@ inline int mult_logical_long( U64* high, U64* lo, U64 md, U64 mr )
         else
             *high >>= 1;
     }
+#endif
     return 0;
 }
 
@@ -896,6 +906,9 @@ inline void ARCH_DEP( per3_zero )( REGS* regs )
 inline void ARCH_DEP( per3_zero_check )( REGS* regs, int r1 )
 {
 #if defined( FEATURE_PER_ZERO_ADDRESS_DETECTION_FACILITY )
+    /* (nothing to check unless PER is active, which it almost never is) */
+    if (!EN_IC_PER( regs ))
+        return;
     if (GR_A( r1, regs ) == 0)
         ARCH_DEP( per3_zero )( regs );
 #else
@@ -907,6 +920,9 @@ inline void ARCH_DEP( per3_zero_check )( REGS* regs, int r1 )
 inline void ARCH_DEP( per3_zero_check2 )( REGS* regs, int r1, int r2 )
 {
 #if defined( FEATURE_PER_ZERO_ADDRESS_DETECTION_FACILITY )
+    /* (nothing to check unless PER is active, which it almost never is) */
+    if (!EN_IC_PER( regs ))
+        return;
     if (0
         || GR_A( r1, regs ) == 0
         || GR_A( r2, regs ) == 0
@@ -929,6 +945,9 @@ inline void ARCH_DEP( per3_zero_check2 )( REGS* regs, int r1, int r2 )
 inline void ARCH_DEP( per3_zero_lcheck )( REGS* regs, int r1, int l1 )
 {
 #if defined( FEATURE_PER_ZERO_ADDRESS_DETECTION_FACILITY )
+    /* (nothing to check unless PER is active, which it almost never is) */
+    if (!EN_IC_PER( regs ))
+        return;
     if (1
         && GR_A( l1, regs ) != 0
         && GR_A( r1, regs ) == 0
@@ -944,6 +963,9 @@ inline void ARCH_DEP( per3_zero_lcheck )( REGS* regs, int r1, int l1 )
 inline void ARCH_DEP( per3_zero_lcheck2 )( REGS* regs, int r1, int l1, int r2, int l2 )
 {
 #if defined( FEATURE_PER_ZERO_ADDRESS_DETECTION_FACILITY )
+    /* (nothing to check unless PER is active, which it almost never is) */
+    if (!EN_IC_PER( regs ))
+        return;
     if (0
         || (1
             && GR_A( l1, regs ) != 0
@@ -975,6 +997,9 @@ inline void ARCH_DEP( per3_zero_lcheck2 )( REGS* regs, int r1, int l1, int r2, i
 inline void ARCH_DEP( per3_zero_l24check )( REGS* regs, int r1, int l1 )
 {
 #if defined( FEATURE_PER_ZERO_ADDRESS_DETECTION_FACILITY )
+    /* (nothing to check unless PER is active, which it almost never is) */
+    if (!EN_IC_PER( regs ))
+        return;
     if (1
         && regs->GR_LA24( l1 ) != 0
         && GR_A( r1, regs )    == 0
@@ -990,6 +1015,9 @@ inline void ARCH_DEP( per3_zero_l24check )( REGS* regs, int r1, int l1 )
 inline void ARCH_DEP( per3_zero_l24check2 )( REGS* regs, int r1, int l1, int r2, int l2 )
 {
 #if defined( FEATURE_PER_ZERO_ADDRESS_DETECTION_FACILITY )
+    /* (nothing to check unless PER is active, which it almost never is) */
+    if (!EN_IC_PER( regs ))
+        return;
     if (0
         || (1
             && regs->GR_LA24( l1 ) != 0
@@ -1018,9 +1046,12 @@ inline void ARCH_DEP( per3_zero_l24check2 )( REGS* regs, int r1, int l1, int r2,
 /*  is not used in effective address calculations and thus PER Zero  */
 /*  Address Detection does not apply for that register.              */
 /*-------------------------------------------------------------------*/
-inline void ARCH_DEP( per3_zero_xcheck )( REGS* regs, int b1 )
+HOT_INLINE void ARCH_DEP( per3_zero_xcheck )( REGS* regs, int b1 )
 {
 #if defined( FEATURE_PER_ZERO_ADDRESS_DETECTION_FACILITY )
+    /* (nothing to check unless PER is active, which it almost never is) */
+    if (!EN_IC_PER( regs ))
+        return;
     if (b1 && GR_A( b1, regs ) == 0)
         ARCH_DEP( per3_zero )( regs );
 #else
@@ -1029,9 +1060,12 @@ inline void ARCH_DEP( per3_zero_xcheck )( REGS* regs, int b1 )
 #endif
 }
 
-inline void ARCH_DEP( per3_zero_xcheck2 )( REGS* regs, int x2, int b2 )
+HOT_INLINE void ARCH_DEP( per3_zero_xcheck2 )( REGS* regs, int x2, int b2 )
 {
 #if defined( FEATURE_PER_ZERO_ADDRESS_DETECTION_FACILITY )
+    /* (nothing to check unless PER is active, which it almost never is) */
+    if (!EN_IC_PER( regs ))
+        return;
     if (0
         || (!b2 && x2 && GR_A( x2, regs ) == 0)
         || (!x2 && b2 && GR_A( b2, regs ) == 0)
