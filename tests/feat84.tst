@@ -1,22 +1,20 @@
 *Testcase feat84
+*
+*   Miscellaneous-instruction-extensions facility 4: CLZG, CTZG, LXAF
+*
+*   # ------------------------------------------------------------
+*   #  This tests only the basic function of the instructions.
+*   #  Exceptions are NOT tested. A failing test ends in disabled
+*   #  wait state BAD.
+*   # ------------------------------------------------------------
+*
 mainsize    2
 numcpu      1
 sysclear
-archlvl     zArch
-loadcore    "$(testpath)/feat84.core"
-t+
-runtest     1
-gpr
-vr
-cr
-fpr
-r 0000300.200
-*Compare
-r 0001000.10
-*Want 00000000 00000000 00000000 00000000
-r 0001010.10
-*Want 01234567 89ABCDEF 01234567 89ABCDEF
-r 0001020.10
-*Want 00000000 00000000 00000000 00000000
-*Done
+archlvl     z/Arch
 
+loadcore    "$(testpath)/feat84.core"
+
+runtest     1
+
+*Done

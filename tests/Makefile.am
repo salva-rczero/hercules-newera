@@ -628,6 +628,10 @@ EXTRA_DIST =                    \
      zeos.assemble              \
      zeos.listing               \
      zeos.tst                   \
+     zvector-basic.asm          \
+     zvector-basic.core         \
+     zvector-basic.list         \
+     zvector-basic.tst          \
      zvector-e6-01-loads.asm    \
      zvector-e6-01-loads.core   \
      zvector-e6-01-loads.list   \
