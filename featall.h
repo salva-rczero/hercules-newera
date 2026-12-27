@@ -81,7 +81,10 @@
 #define MAX_DEVICE_THREAD_IDLE_SECS 300 /* 5 Minute thread timeout   */
 //efine OPTION_LONG_HOSTINFO            /* Detailed host & logo info */
 #undef  OPTION_FOOTPRINT_BUFFER /* 2048 ** Size must be a power of 2 */
-#define OPTION_INSTR_COUNT_AND_TIME     /* First use trace and count */
+/* The 'icount' command slows down every instruction, even if it isn't
+   being used: OPTION_INSTR_COUNT_AND_TIME must be requested when building,
+   with "set ICOUNT=1" (Windows), or CFLAGS=-DOPTION_INSTR_COUNT_AND_TIME */
+//efine OPTION_INSTR_COUNT_AND_TIME     /* First use trace and count */
 //efine OPTION_ZVECTOR_TRACE            /* 'vr trace' debug command  */
 #undef  MODEL_DEPENDENT_STCM            /* STCM, STCMH always store  */
 #define OPTION_NOP_MODEL158_DIAGNOSE    /* NOP mod 158 specific diags*/

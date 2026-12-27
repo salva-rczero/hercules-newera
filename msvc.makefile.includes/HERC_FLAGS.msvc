@@ -44,6 +44,11 @@ MAX_CPU_ENGS = 8
 rcflags = $(rcflags) /D _MSVC_ /D MAX_CPU_ENGS=$(MAX_CPU_ENGS)
 cflags  = $(cflags)  /D _MSVC_ /D MAX_CPU_ENGS=$(MAX_CPU_ENGS)
 
+# Build with the 'icount' command (slows down every instruction)
+!IFDEF ICOUNT
+cflags  = $(cflags)  /D OPTION_INSTR_COUNT_AND_TIME
+!ENDIF
+
 !IF DEFINED(CUSTOM_BUILD_STRING)
 cflags  = $(cflags)  /D CUSTOM_BUILD_STRING=\"$(CUSTOM_BUILD_STRING)\"
 !ENDIF
