@@ -106,6 +106,7 @@ AC_DEFUN([HC_PROG_CC],
 # Macro:  HC_LD_DISALLOWDUPS()
 #
 #  Adds linker options to LDFLAGS variable to warn about duplicate symbols
+#  and, on Linux, to call functions of the same library directly
 #
 # Parms:   none
 # Input:   $lt_cv_prog_gnu_ld
@@ -121,6 +122,13 @@ AC_DEFUN([HC_LD_DISALLOWDUPS],
     if test "$lt_cv_prog_gnu_ld" = "yes"; then
 
         LDFLAGS="$LDFLAGS -Wl,--warn-common"
+
+        # Bind calls between functions of the same shared library
+        # directly, instead of going through the PLT each time.
+
+        case "$host_os" in
+            linux*) LDFLAGS="$LDFLAGS -Wl,-Bsymbolic-functions" ;;
+        esac
     fi
 ])
 

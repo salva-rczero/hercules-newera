@@ -505,10 +505,13 @@ typedef int CMPFUNC(const void*, const void*);
 /*-------------------------------------------------------------------*/
 /* MSVC treats 'inline' as a mere hint, and did not inline maddr_l,  */
 /* vfetch8, etc: each guest storage access was several nested calls. */
+/* GCC did not inline maddr_l either, and called it through the PLT. */
 /*-------------------------------------------------------------------*/
 
 #if defined( _MSVC_ )
   #define HOT_INLINE    __forceinline
+#elif defined( __GNUC__ )
+  #define HOT_INLINE    inline __attribute__(( always_inline ))
 #else
   #define HOT_INLINE    inline
 #endif

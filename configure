@@ -14506,6 +14506,13 @@ fi
     if test "$lt_cv_prog_gnu_ld" = "yes"; then
 
         LDFLAGS="$LDFLAGS -Wl,--warn-common"
+
+        # Bind calls between functions of the same shared library
+        # directly, instead of going through the PLT each time.
+
+        case "$host_os" in
+            linux*) LDFLAGS="$LDFLAGS -Wl,-Bsymbolic-functions" ;;
+        esac
     fi
                     # Add linker options to LDFLAGS variable
                                         # to warn about duplicate libtool symbols,
