@@ -1366,12 +1366,28 @@ do { \
 
 #endif /* !defined( FEATURE_073_TRANSACT_EXEC_FACILITY ) */
 
+/* E3 instructions are very frequent: go directly to the instruction,
+   instead of through 'execute_opcode_e3________xx'.                 */
+#undef  DISPATCH_INSTRUCTION
+#define DISPATCH_INSTRUCTION( _oct, _ip, _regs )                      \
+do {                                                                  \
+    BYTE* di_ip = (_ip);                                              \
+    if (di_ip[0] == 0xE3)                                             \
+      (_regs)->ARCH_DEP( runtime_opcode_e3________xx )[ di_ip[5] ]( di_ip, (_regs) ); \
+    else if (di_ip[0] == 0xEC)                                        \
+      (_regs)->ARCH_DEP( runtime_opcode_ec________xx )[ di_ip[5] ]( di_ip, (_regs) ); \
+    else if (di_ip[0] == 0xEB)                                        \
+      (_regs)->ARCH_DEP( runtime_opcode_eb________xx )[ di_ip[5] ]( di_ip, (_regs) ); \
+    else                                                              \
+      (_oct)[ fetch_hw( di_ip )]( di_ip, (_regs) );                   \
+} while (0)
+
 #undef  EXECUTE_INSTRUCTION
 #define EXECUTE_INSTRUCTION( _oct, _ip, _regs )                       \
 do {                                                                  \
     FOOTPRINT( (_ip), (_regs) );                                      \
     BEG_COUNT_INSTR( (_ip), (_regs) );                                \
-    (_oct)[ fetch_hw( (_ip) )]( (_ip), (_regs) );                     \
+    DISPATCH_INSTRUCTION( (_oct), (_ip), (_regs) );                   \
     END_COUNT_INSTR( (_regs) );                                       \
 } while (0)
 
