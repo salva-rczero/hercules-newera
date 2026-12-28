@@ -1480,8 +1480,18 @@ do {                                                                  \
 
 #if defined( FEATURE_PER3 )
 
+  /* (the usual case, inline: not EXecuted, and in the current page) */
   #define SET_BEAR_REG( _regs, _ip )                                  \
-    ARCH_DEP( Set_BEAR_Reg )( &(_regs)->bear,    (_regs), (_ip) )
+  do {                                                                \
+    BYTE* bear_ip  = (_ip);                                           \
+    U64   bear_off = (U64)((uintptr_t) bear_ip                        \
+                   - (uintptr_t)(_regs)->aip);                        \
+    if (likely( bear_off < PAGEFRAME_PAGESIZE && !(_regs)->execflag ))\
+      (_regs)->bear = ((_regs)->AIV + bear_off)                       \
+                    & ADDRESS_MAXWRAP( (_regs) );                     \
+    else                                                              \
+      ARCH_DEP( Set_BEAR_Reg )( &(_regs)->bear, (_regs), bear_ip );   \
+  } while (0)
 
   #define SET_BEAR_EX_REG( _regs, _ip )                               \
     ARCH_DEP( Set_BEAR_Reg )( &(_regs)->bear_ex, (_regs), (_ip) )
