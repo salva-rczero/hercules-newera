@@ -1900,6 +1900,31 @@ int  i;
 
     INVALIDATE_AIA( regs );
 
+#if defined( FEATURE_001_ZARCH_INSTALLED_FACILITY ) && defined( __AVX2__ )
+
+    if (!host_regs)
+    {
+        /* Same comparison as 'is_tlbe_match', four entries at a time */
+        const __m256i mask = _mm256_set1_epi64x( (S64)  (RADR) ZPGETAB_PFRA );
+        const __m256i want = _mm256_set1_epi64x( (S64)( (RADR) ZPGETAB_PFRA & pfra ));
+
+        for (i=0; i < TLBN; i += 4)
+        {
+            __m256i x = _mm256_loadu_si256( (const __m256i*) &regs->tlb.pte[i] );
+            int     m = _mm256_movemask_pd( _mm256_castsi256_pd(
+                            _mm256_cmpeq_epi64( _mm256_and_si256( x, mask ), want )));
+            if (m)
+            {
+                if (m & 1) regs->tlb.TLB_VADDR(i+0) &= TLBID_PAGEMASK;
+                if (m & 2) regs->tlb.TLB_VADDR(i+1) &= TLBID_PAGEMASK;
+                if (m & 4) regs->tlb.TLB_VADDR(i+2) &= TLBID_PAGEMASK;
+                if (m & 8) regs->tlb.TLB_VADDR(i+3) &= TLBID_PAGEMASK;
+            }
+        }
+        return;
+    }
+#endif
+
     for (i=0; i < TLBN; i++)
         if (ARCH_DEP( is_tlbe_match )( regs, host_regs, pfra, i ))
             regs->tlb.TLB_VADDR(i) &= TLBID_PAGEMASK;
